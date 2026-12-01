@@ -114,8 +114,9 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
 
   const memories = useCallback(async () => {
     if (!prefs.memory_enabled) return [];
-    const rows = await repo.table('user_memories').list({ eq: { active: true }, order: [{ field: 'updated_at', asc: false }], limit: 25 });
-    return rows.map((m) => m.content);
+    const rows = await repo.table('user_memories').list({ eq: { active: true }, order: [{ field: 'updated_at', asc: false }], limit: 40 });
+    // Memórias substituídas ficam no histórico, mas não orientam mais a IA.
+    return rows.filter((m) => !m.superseded_at).slice(0, 25).map((m) => m.content);
   }, [repo, prefs.memory_enabled]);
 
   const send = useCallback(

@@ -1,4 +1,4 @@
-# J.A.R.V.I.S. FV 2.0 — Personal AI Command Center
+# J.A.R.V.I.S. FV 3.0 — Personal Life Operating System
 
 🌐 **No ar:** https://jarvis.conectfly.com.br (Modo Local até o Supabase ser conectado)
 
@@ -9,7 +9,20 @@ depois que o dado foi salvo.
 
 > “JARVIS não é apenas uma inteligência artificial que responde. É uma inteligência artificial que ajuda a administrar a minha vida.”
 
-## O que já funciona
+## Novidades da 3.0 (detalhes em [`docs/JARVIS-3.0.md`](docs/JARVIS-3.0.md))
+
+| Módulo | Situação |
+|---|---|
+| **Minha Vida**: Roda da Vida, JARVIS Life Score, vida atual × desejada com plano em marcos, orçamento mensal com déficit e saúde financeira | ✅ |
+| **Meu Cérebro 3.0**: áreas de conhecimento, busca universal com fontes, captura inteligente, caixa de Capturas | ✅ |
+| **Cérebro Empresarial**: uma central por empresa com situação atual, riscos e fontes | ✅ |
+| **Mapa Neural** interativo (conexões reais confirmadas × sugeridas) | ✅ |
+| **Diário de Decisões** com revisão de resultados | ✅ |
+| **Cofre** cifrado no aparelho + Guardian (credenciais nunca vão para a IA) | ✅ |
+| **O Que Fazer Agora** e **Radar de Atenção** na tela inicial | ✅ |
+| Nova navegação: Início · Minha Vida · JARVIS · Meu Cérebro · Mais | ✅ |
+
+## O que já funcionava (2.0)
 
 | Módulo | Situação |
 |---|---|
@@ -81,7 +94,7 @@ múltiplas criações pedem confirmação; chaves de API nunca vão para o aplic
 |---|---|
 | `npm run dev` | Abre o app em modo desenvolvimento |
 | `npm run build` | Gera a versão de produção em `dist/` |
-| `npm test` | 74 testes automáticos (cenários do JARVIS, datas, fuso, recorrência) |
+| `npm test` | 145 testes automáticos (agente, datas, finanças, busca, cofre, mapa neural…) |
 | `npm run test:db` | Aplica as migrations num Postgres temporário e testa a segurança (RLS) |
 | `npm run test:e2e` | Testa o app num navegador real (precisa de `npx vite preview` rodando) |
 | `npm run lint` / `npm run typecheck` | Qualidade e tipos |
@@ -91,6 +104,7 @@ múltiplas criações pedem confirmação; chaves de API nunca vão para o aplic
 - [Instalação e configuração do Supabase](docs/INSTALACAO.md)
 - [Integrações, permissões e privacidade](docs/INTEGRACOES-E-PERMISSOES.md)
 - [Guia mobile (Android/iOS com Capacitor)](docs/MOBILE.md)
+- [JARVIS 3.0 — fases e situação](docs/JARVIS-3.0.md)
 - [Relatório de validação](docs/RELATORIO-VALIDACAO.md)
 - [Dependências externas pendentes](docs/DEPENDENCIAS-EXTERNAS.md)
 - [Automation Engine (n8n)](docs/AUTOMATION-ENGINE.md)

@@ -90,7 +90,7 @@ Deno.serve(async (req) => {
     const convs = await repo.table('conversations').list({ eq: { title: CONVERSATION_TITLE }, limit: 1 });
     const conv = convs[0] ?? (await repo.table('conversations').insert({ title: CONVERSATION_TITLE, state: null }));
     const history = (await repo.table('conversation_messages').list({ eq: { conversation_id: conv.id }, order: [{ field: 'created_at', asc: false }], limit: 10 })).reverse();
-    const memories = ctx.prefs.memory_enabled ? (await repo.table('user_memories').list({ eq: { active: true }, limit: 25 })).map((m) => m.content) : [];
+    const memories = ctx.prefs.memory_enabled ? (await repo.table('user_memories').list({ eq: { active: true }, limit: 40 })).filter((m) => !m.superseded_at).slice(0, 25).map((m) => m.content) : [];
     const userMsg = await repo.table('conversation_messages').insert({ conversation_id: conv.id, role: 'user', content: text, meta: null });
 
     const out = await runAgent({

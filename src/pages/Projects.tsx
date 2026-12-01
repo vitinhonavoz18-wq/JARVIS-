@@ -81,16 +81,18 @@ export default function Projects() {
 function ProjectDialog({ open, onOpenChange, project }: { open: boolean; onOpenChange: (v: boolean) => void; project?: Project }) {
   const app = useApp();
   const { toast } = useJarvis();
-  const [f, setF] = useState({ name: '', description: '', objective: '', priority: 'medium' as Priority, due_date: '', status: 'active' as ProjectStatus });
+  const [f, setF] = useState({ name: '', description: '', objective: '', priority: 'medium' as Priority, due_date: '', status: 'active' as ProjectStatus, company_id: '' });
+  const companies = useRows('companies', { order: [{ field: 'name', asc: true }] });
   useEffect(() => {
-    if (open) setF({ name: project?.name ?? '', description: project?.description ?? '', objective: project?.objective ?? '', priority: project?.priority ?? 'medium', due_date: project?.due_date ?? '', status: project?.status ?? 'active' });
+    if (open) setF({ name: project?.name ?? '', description: project?.description ?? '', objective: project?.objective ?? '', priority: project?.priority ?? 'medium', due_date: project?.due_date ?? '', status: project?.status ?? 'active', company_id: project?.company_id ?? '' });
   }, [open, project]);
   const save = async () => {
     if (!f.name.trim()) return;
     if (project) {
-      await app.repo.table('projects').update(project.id, { ...f, description: f.description || null, objective: f.objective || null, due_date: f.due_date || null });
+      await app.repo.table('projects').update(project.id, { ...f, description: f.description || null, objective: f.objective || null, due_date: f.due_date || null, company_id: f.company_id || null });
     } else {
       const r = await executeCall(app.toolCtx('manual'), { tool: 'create_project', input: { name: f.name, description: f.description || undefined, objective: f.objective || undefined, priority: f.priority, due_date: f.due_date || undefined } });
+      if (r.ok && f.company_id) await app.repo.table('projects').update((r.data as { id: string }).id, { company_id: f.company_id });
       toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
     }
     onOpenChange(false);
@@ -105,6 +107,7 @@ function ProjectDialog({ open, onOpenChange, project }: { open: boolean; onOpenC
           <Field label="Prioridade"><Select value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value as Priority })}>{(Object.keys(PRIORITY_LABEL) as Priority[]).map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}</Select></Field>
           <Field label="Prazo"><Input type="date" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} /></Field>
         </div>
+        <Field label="Empresa"><Select value={f.company_id} onChange={(e) => setF({ ...f, company_id: e.target.value })}><option value="">Pessoal / sem empresa</option>{(companies.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         {project && <Field label="Status"><Select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as ProjectStatus })}>{(Object.keys(STATUS) as ProjectStatus[]).map((s) => <option key={s} value={s}>{STATUS[s]}</option>)}</Select></Field>}
         <div className="flex justify-end"><Button onClick={save} disabled={!f.name.trim()}>Salvar</Button></div>
       </div>

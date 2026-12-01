@@ -11,6 +11,7 @@ import { JarvisCore } from '@/components/core/JarvisCore.tsx';
 import { CommandBar } from '@/components/CommandBar.tsx';
 import { Card, CardHeader, Spinner, Button } from '@/components/ui/index.tsx';
 import { PriorityBadge } from '@/components/forms.tsx';
+import { NowCard, RadarCard } from '@/components/life.tsx';
 import { speak } from '@/lib/voice.ts';
 import { cn } from '@/lib/cn.ts';
 
@@ -94,6 +95,12 @@ export default function Dashboard() {
           </Card>
         </motion.div>
       )}
+
+      {/* 3.0 — Próxima melhor ação e Radar de Atenção */}
+      <motion.div {...fade(4)} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <NowCard className="glow-border" />
+        <RadarCard className="glow-border" />
+      </motion.div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {/* 3. Resumo do dia */}

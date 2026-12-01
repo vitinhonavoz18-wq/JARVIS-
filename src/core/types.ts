@@ -47,7 +47,16 @@ export interface Note extends BaseRow {
   project_id: string | null;
   deleted_at: string | null;
   source: Source;
+  /** 3.0 — tipo do item no Meu Cérebro (notas antigas não têm: tratar como 'note'). */
+  kind?: BrainKind;
+  company_id?: string | null;
+  summary?: string | null;
+  url?: string | null;
+  /** Possível credencial detectada no texto (a prévia é mascarada). */
+  has_secret?: boolean;
 }
+
+export type BrainKind = 'note' | 'idea' | 'decision' | 'study' | 'strategy' | 'link' | 'meeting' | 'document' | 'conversation' | 'capture' | 'finance' | 'contact';
 
 export interface NoteVersion extends BaseRow {
   note_id: string;
@@ -98,6 +107,7 @@ export interface Project extends BaseRow {
   due_date: string | null; // YYYY-MM-DD
   color: string | null;
   deleted_at: string | null;
+  company_id?: string | null;
 }
 
 export interface Routine extends BaseRow {
@@ -135,6 +145,9 @@ export interface UserMemory extends BaseRow {
   content: string;
   active: boolean;
   source: Source;
+  company_id?: string | null;
+  context?: string | null;
+  superseded_at?: string | null;
 }
 
 export type ActionStatus = 'success' | 'error' | 'pending_confirmation' | 'cancelled';
@@ -381,6 +394,102 @@ export interface Goal extends BaseRow {
   unit: string | null;
   due_date: string | null;
   status: 'active' | 'achieved' | 'paused' | 'dropped';
+  area_key?: string | null;
+  baseline?: number | null;
+  company_id?: string | null;
+  parent_id?: string | null;
+  horizon?: 'main' | 'milestone' | 'month' | 'week' | 'day';
+}
+
+// ------------------------------------------------------------------ 3.0
+export interface Company extends BaseRow {
+  name: string;
+  segment: string | null;
+  description: string | null;
+  business_model: string | null;
+  objectives: string | null;
+  products: string | null;
+  customers: string | null;
+  systems: string | null;
+  status: 'idea' | 'active' | 'paused' | 'closed';
+  color: string | null;
+}
+
+export interface Decision extends BaseRow {
+  title: string;
+  context: string | null;
+  choice: string | null;
+  alternatives: string | null;
+  rationale: string | null;
+  expected_outcome: string | null;
+  company_id: string | null;
+  project_id: string | null;
+  decided_on: string; // YYYY-MM-DD
+  review_on: string | null;
+  outcome: string | null;
+  outcome_rating: number | null;
+  status: 'open' | 'decided' | 'reviewed' | 'reverted';
+}
+
+export type LinkEntity = 'company' | 'project' | 'note' | 'task' | 'event' | 'decision' | 'memory' | 'goal';
+
+export interface KnowledgeLink extends BaseRow {
+  source_type: LinkEntity;
+  source_id: string;
+  target_type: LinkEntity;
+  target_id: string;
+  relation: string;
+  status: 'confirmed' | 'suggested' | 'rejected';
+  origin: 'manual' | 'ai' | 'rule';
+}
+
+export interface LifeArea extends BaseRow {
+  key: string;
+  name: string;
+  current_score: number | null;
+  desired_score: number | null;
+  weight: number;
+  visible: boolean;
+  position: number;
+  note: string | null;
+  assessed_at: string | null;
+}
+
+export type BudgetKind = 'income' | 'expense' | 'investment' | 'debt' | 'transfer';
+
+export interface BudgetLine extends BaseRow {
+  kind: BudgetKind;
+  name: string;
+  amount: number;
+  frequency: 'weekly' | 'monthly' | 'yearly';
+  category: string | null;
+  essential: boolean;
+  due_day: number | null;
+  company_id: string | null;
+  active: boolean;
+}
+
+export interface VaultKey extends BaseRow {
+  salt: string;
+  kdf_iterations: number;
+  verifier_iv: string;
+  verifier_ct: string;
+}
+
+export interface VaultItem extends BaseRow {
+  label: string;
+  kind: 'api_token' | 'password' | 'recovery_code' | 'document' | 'confidential' | 'other';
+  service: string | null;
+  iv: string;
+  ciphertext: string;
+  company_id: string | null;
+  rotate_recommended: boolean;
+  last_accessed_at: string | null;
+}
+
+export interface VaultAccessLog extends BaseRow {
+  item_id: string | null;
+  action: 'setup' | 'unlock' | 'unlock_failed' | 'lock' | 'view' | 'copy' | 'create' | 'update' | 'delete' | 'migrate_from_note';
 }
 
 export interface Expense extends BaseRow {
@@ -393,6 +502,14 @@ export interface Expense extends BaseRow {
 }
 
 export interface TableMap {
+  companies: Company;
+  decisions: Decision;
+  knowledge_links: KnowledgeLink;
+  life_areas: LifeArea;
+  budget_lines: BudgetLine;
+  vault_keys: VaultKey;
+  vault_items: VaultItem;
+  vault_access_log: VaultAccessLog;
   ai_settings: AiSettings;
   ai_calls: AiCall;
   connected_projects: ConnectedProject;

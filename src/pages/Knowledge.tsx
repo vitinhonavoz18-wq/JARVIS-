@@ -18,6 +18,8 @@ export default function Knowledge() {
   const memories = useRows('user_memories', { order: [{ field: 'created_at', asc: false }] });
   const [newMem, setNewMem] = useState('');
   const [newCat, setNewCat] = useState('geral');
+  const companies = useRows('companies', {});
+  const cname = (id?: string | null) => (companies.data ?? []).find((c) => c.id === id)?.name;
 
   useEffect(() => {
     const term = q.trim();
@@ -85,9 +87,12 @@ export default function Knowledge() {
         {memories.data?.length ? (
           <ul className="space-y-2">
             {memories.data.map((m) => (
-              <li key={m.id} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2.5">
+              <li key={m.id} className={`flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2.5 ${m.superseded_at ? 'opacity-50' : ''}`} title={m.context ?? undefined}>
                 <Switch checked={m.active} onCheckedChange={(v) => app.repo.table('user_memories').update(m.id, { active: v })} label={`Ativar memória: ${m.content}`} />
                 <input defaultValue={m.content} onBlur={(e) => e.target.value.trim() !== m.content && e.target.value.trim().length >= 3 && app.repo.table('user_memories').update(m.id, { content: e.target.value.trim() })} className="flex-1 bg-transparent text-sm focus:outline-none" aria-label="Editar memória" />
+                {cname(m.company_id) && <Badge tone="cyan">{cname(m.company_id)}</Badge>}
+                {m.superseded_at && <Badge tone="warn">substituída em {new Date(m.superseded_at).toLocaleDateString('pt-BR')}</Badge>}
+                <span className="text-[10px] text-muted">{new Date(m.created_at).toLocaleDateString('pt-BR')} · {m.source}</span>
                 <Badge tone="violet">{m.category}</Badge>
                 <button onClick={() => app.repo.table('user_memories').remove(m.id)} className="text-muted hover:text-danger cursor-pointer" aria-label="Excluir memória"><Trash2 className="h-4 w-4" /></button>
               </li>

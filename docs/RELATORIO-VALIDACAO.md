@@ -1,5 +1,20 @@
 # Relatório de validação
 
+## JARVIS 3.0 — entrega 1 (01/12/2026)
+
+| Verificação | Resultado |
+|---|---|
+| Testes unitários/integrados (`npm test`) | ✅ 145/145 (39 novos: orçamento do exemplo R$ 2.000 → déficit R$ 50, Life Score, prioridades, radar, busca com 10 perguntas reais + 5.000 notas, credenciais, mapa neural, captura, cofre, memória com empresa) |
+| Banco 3.0 em Postgres 16 real: isolamento entre usuários, vínculo com empresa/projeto/meta alheia bloqueado, cofre ilegível para outros e anônimos, histórico do cofre imutável, dados preservados ao apagar empresa | ✅ |
+| Reversão da 3.0 preserva dados antigos e pode ser reaplicada | ✅ |
+| Navegador real — JARVIS 3.0 (`scripts/e2e-lifeos.mjs`, Chromium desktop + celular) | ✅ 39/39 |
+| Navegador real — regressão das telas 2.0 (`scripts/e2e.mjs`) | ✅ 30/30 |
+| TypeScript, ESLint e build de produção | ✅ |
+
+**Não verificado nesta entrega:** projeto Supabase de produção (a conexão MCP do Supabase falhou nesta sessão e a
+publicação automática está parada por token inválido no GitHub), dispositivo físico, biometria, push real.
+Testes de navegador foram feitos em Chromium (emulação de celular), não em aparelho físico.
+
 ## JARVIS 2.0 (20/11/2026)
 
 | Verificação | Resultado |

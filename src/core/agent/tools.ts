@@ -3,6 +3,8 @@ import type { Repo } from '../data/repo.ts';
 import type { IntegrationServices } from '../integration/services.ts';
 import { requiresConfirmation } from '../connectors/types.ts';
 import { normalizeText } from '../data/repo.ts';
+import { hasSecret } from '../brain/secrets.ts';
+import { detectCompany, findSuperseded } from '../brain/memory.ts';
 import type {
   CalendarEvent, EntityType, Note, Project, Reminder, Risk, Routine, Source, Task, UserPreferences,
 } from '../types.ts';
@@ -1055,11 +1057,20 @@ const rememberPreference = tool({
     if (ctx.prefs.memory_categories.length && !ctx.prefs.memory_categories.includes(i.category)) {
       return { ok: false, message: `A categoria “${i.category}” não está autorizada nas configurações de memória.` };
     }
+    // Guardian: credenciais vão para o Cofre cifrado, nunca para a memória comum.
+    if (hasSecret(i.content)) return { ok: false, message: 'Isso parece uma senha, token ou chave. Por segurança não guardo credenciais na memória — use o Cofre em Meu Cérebro › Cofre.', link: '/cerebro/cofre' };
     const t = ctx.repo.table('user_memories');
-    const dup = (await t.list({ eq: { active: true } })).find((m) => normalizeText(m.content) === normalizeText(i.content));
+    const active = await t.list({ eq: { active: true } });
+    const dup = active.find((m) => normalizeText(m.content) === normalizeText(i.content));
     if (dup) return { ok: true, message: 'Eu já tinha essa preferência registrada.', data: dup };
-    const row = await t.insert({ category: i.category, content: i.content.trim(), active: true, source: ctx.source });
-    return { ok: true, message: `Entendido. Vou lembrar: “${row.content}”.`, data: row, link: '/conhecimento' };
+    const companies = await ctx.repo.table('companies').list({}).catch(() => []);
+    const companyId = detectCompany(i.content, companies);
+    const old = findSuperseded(i.content, companyId, active);
+    const row = await t.insert({ category: i.category, content: i.content.trim(), active: true, source: ctx.source, company_id: companyId, context: `Registrado via ${ctx.source} em ${toLocalIso(ctx.now, ctx.tz).slice(0, 10)}` });
+    for (const m of old) await t.update(m.id, { superseded_at: ctx.now.toISOString() });
+    const company = companies.find((c) => c.id === companyId);
+    const upd = old.length ? ` Isso substitui o que eu sabia antes: “${old.map((m) => m.content).join('”; “')}” (mantido no histórico).` : '';
+    return { ok: true, message: `Entendido. Vou lembrar${company ? ` (empresa ${company.name})` : ''}: “${row.content}”.${upd}`, data: row, link: '/cerebro/memorias' };
   },
 });
 
@@ -1069,7 +1080,7 @@ const listMemories = tool({
   readOnly: true,
   schema: z.object({}),
   async run(ctx) {
-    const rows = await ctx.repo.table('user_memories').list({ eq: { active: true } });
+    const rows = (await ctx.repo.table('user_memories').list({ eq: { active: true } })).filter((m) => !m.superseded_at);
     if (!rows.length) return { ok: true, message: 'Não tenho nenhuma preferência guardada.', data: [] };
     return { ok: true, message: `Preferências guardadas:\n${rows.map((m) => `• ${m.content}`).join('\n')}`, data: rows.map((m) => ({ category: m.category, content: m.content })) };
   },

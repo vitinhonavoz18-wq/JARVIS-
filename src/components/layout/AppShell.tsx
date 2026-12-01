@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   LayoutDashboard, MessageSquareText, CalendarDays, CheckSquare, NotebookPen, FolderKanban, Repeat, Library, BarChart3, Settings,
   Search, Plus, Target, Cloud, HardDrive, Mic, X, BellRing, Building2, Workflow, Cpu, WifiOff, CalendarPlus, AlarmClock,
+  HeartPulse, Brain, LayoutGrid, Network, Scale, Lock, Briefcase, Lightbulb,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/lib/app.tsx';
@@ -12,34 +13,67 @@ import { cn } from '@/lib/cn.ts';
 import { QuickCapture } from '@/components/QuickCapture.tsx';
 import { CommandPalette } from '@/components/CommandPalette.tsx';
 
-export const NAV = [
-  { to: '/', label: 'Visão Geral', icon: LayoutDashboard, end: true },
-  { to: '/conversar', label: 'Conversar', icon: MessageSquareText },
-  { to: '/executivo', label: 'Central Executiva', icon: Building2 },
-  { to: '/automacoes', label: 'Automation Studio', icon: Workflow },
-  { to: '/agenda', label: 'Agenda', icon: CalendarDays },
-  { to: '/tarefas', label: 'Tarefas', icon: CheckSquare },
-  { to: '/notas', label: 'Meu Cérebro', icon: NotebookPen },
-  { to: '/projetos', label: 'Projetos', icon: FolderKanban },
-  { to: '/rotinas', label: 'Rotinas', icon: Repeat },
-  { to: '/foco', label: 'Mission Mode', icon: Target },
-  { to: '/conhecimento', label: 'Conhecimento', icon: Library },
-  { to: '/relatorios', label: 'Relatórios', icon: BarChart3 },
-  { to: '/ai-engine', label: 'AI Engine', icon: Cpu },
-  { to: '/configuracoes', label: 'Configurações', icon: Settings },
+type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean };
+
+/** Módulos agrupados por área (barra lateral no computador e tela “Mais” no celular). */
+export const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: 'Central',
+    items: [
+      { to: '/', label: 'Início', icon: LayoutDashboard, end: true },
+      { to: '/vida', label: 'Minha Vida', icon: HeartPulse },
+      { to: '/conversar', label: 'Conversar', icon: MessageSquareText },
+    ],
+  },
+  {
+    title: 'Meu Cérebro',
+    items: [
+      { to: '/cerebro', label: 'Meu Cérebro', icon: Brain, end: true },
+      { to: '/notas', label: 'Anotações', icon: NotebookPen },
+      { to: '/cerebro/empresas', label: 'Empresas', icon: Briefcase },
+      { to: '/cerebro/decisoes', label: 'Decisões', icon: Scale },
+      { to: '/cerebro/mapa', label: 'Mapa Neural', icon: Network },
+      { to: '/cerebro/memorias', label: 'Memórias', icon: Library },
+      { to: '/cerebro/cofre', label: 'Cofre', icon: Lock },
+    ],
+  },
+  {
+    title: 'Secretário e projetos',
+    items: [
+      { to: '/agenda', label: 'Agenda', icon: CalendarDays },
+      { to: '/tarefas', label: 'Tarefas', icon: CheckSquare },
+      { to: '/projetos', label: 'Projetos', icon: FolderKanban },
+      { to: '/rotinas', label: 'Hábitos e rotinas', icon: Repeat },
+      { to: '/foco', label: 'Mission Mode', icon: Target },
+    ],
+  },
+  {
+    title: 'Negócios e inteligência',
+    items: [
+      { to: '/executivo', label: 'Central Executiva', icon: Building2 },
+      { to: '/relatorios', label: 'Relatórios', icon: BarChart3 },
+      { to: '/automacoes', label: 'Automações', icon: Workflow },
+      { to: '/ai-engine', label: 'AI Engine', icon: Cpu },
+      { to: '/configuracoes', label: 'Configurações', icon: Settings },
+    ],
+  },
 ];
 
-const MOBILE = [
+export const NAV: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+const MOBILE: (NavItem | null)[] = [
   { to: '/', label: 'Início', icon: LayoutDashboard, end: true },
-  { to: '/tarefas', label: 'Tarefas', icon: CheckSquare },
+  { to: '/vida', label: 'Minha Vida', icon: HeartPulse },
   null, // microfone central
-  { to: '/agenda', label: 'Agenda', icon: CalendarDays },
-  { to: '/notas', label: 'Notas', icon: NotebookPen },
+  { to: '/cerebro', label: 'Cérebro', icon: Brain },
+  { to: '/mais', label: 'Mais', icon: LayoutGrid },
 ];
 
 const CREATE_ACTIONS = [
   { label: 'Tarefa', icon: CheckSquare, to: '/tarefas?novo=1' },
   { label: 'Anotação', icon: NotebookPen, to: '/notas?novo=1' },
+  { label: 'Ideia', icon: Lightbulb, to: '/notas?novo=1&tipo=idea' },
+  { label: 'Decisão', icon: Scale, to: '/cerebro/decisoes?novo=1' },
   { label: 'Compromisso', icon: CalendarPlus, to: '/agenda?novo=1' },
   { label: 'Projeto', icon: FolderKanban, to: '/projetos?novo=1' },
   { label: 'Lembrete', icon: AlarmClock, capture: 'Me lembre de ' },
@@ -177,7 +211,7 @@ export function AppShell() {
           <kbd className="font-mono text-[10px] rounded border border-line px-1.5 py-0.5">Ctrl K</kbd>
         </button>
         <nav className="flex-1 space-y-0.5 overflow-y-auto scroll-thin px-3" aria-label="Navegação principal">
-          {NAV.map((n) => (
+          {NAV_GROUPS.map((g) => [<p key={g.title} className="label-tech px-3 pb-1 pt-3 !text-[0.58rem] first:pt-0">{g.title}</p>, ...g.items.map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
@@ -192,7 +226,7 @@ export function AppShell() {
               <n.icon className="h-4.5 w-4.5 transition group-hover:text-cyan" />
               {n.label}
             </NavLink>
-          ))}
+          ))])}
         </nav>
         <div className="m-3 space-y-1.5 rounded-xl border border-line bg-void/40 p-3 text-xs text-muted">
           <ConnectionBadge />

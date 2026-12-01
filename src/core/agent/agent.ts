@@ -6,6 +6,7 @@
  * O sucesso só é informado depois que a ferramenta persistiu o dado.
  */
 import { normalizeText } from '../data/repo.ts';
+import { redactSecrets } from '../brain/secrets.ts';
 import type { ConversationState, MessageMeta, Proposal, ToolCall } from '../types.ts';
 import { formatRelativeDay, localDateKey, localDateOf, toLocalIso, WEEKDAYS_PT, zonedParts, parseLocalDateKey, addDaysLocal, formatTimeSpoken } from '../time.ts';
 import { uuid } from '../data/memoryRepo.ts';
@@ -431,6 +432,14 @@ ${specialist ? `\nMODO ESPECIALISTA — ${specialist.name}: ${specialist.prompt}
 ${memories.length ? `\nPREFERÊNCIAS AUTORIZADAS PELO USUÁRIO:\n${memories.map((m) => `- ${m}`).join('\n')}` : ''}`;
 }
 
+/** Guardian: senhas, tokens e chaves nunca seguem para o modelo de IA (nem em notas, memórias ou resultados de ferramentas). */
+export function redactTurns(turns: LlmTurn[]): LlmTurn[] {
+  return turns.map((t) => {
+    if (t.role === 'tool') return { ...t, results: t.results.map((r) => ({ ...r, content: redactSecrets(r.content) })) };
+    return { ...t, text: redactSecrets(t.text) };
+  });
+}
+
 function classify(text: string): 'simple' | 'complex' {
   return text.length > 220 || /(planej|organiz|reorganiz|estrat|divid|analis|compar|projeto)/i.test(text) ? 'complex' : 'simple';
 }
@@ -450,7 +459,7 @@ async function runLlm(input: AgentInput, state: ConversationState, specialist?: 
   const pendingItems: string[] = [];
   try {
     for (let step = 0; step < 6; step++) {
-      const res = await input.llm!.chat({ system, turns, tools, complexity: specialist?.complexity === 'complex' || input.attachments?.length ? 'complex' : classify(input.text), specialist: specialist?.id });
+      const res = await input.llm!.chat({ system: redactSecrets(system), turns: redactTurns(turns), tools, complexity: specialist?.complexity === 'complex' || input.attachments?.length ? 'complex' : classify(input.text), specialist: specialist?.id });
       if (!res.toolCalls.length) {
         let proposal: Proposal | null = null;
         if (pendingCalls.length) {

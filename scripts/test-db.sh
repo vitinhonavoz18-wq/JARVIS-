@@ -20,6 +20,12 @@ done
 echo "Migration aplicada."
 "${PSQL[@]}" -f "$ROOT/supabase/tests/rls_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/rls_v2_test.sql"
+"${PSQL[@]}" -f "$ROOT/supabase/tests/rls_v3_test.sql"
+# A reversão da 3.0 remove só o que ela criou, preserva os dados antigos e pode ser reaplicada.
+"${PSQL[@]}" -f "$ROOT/supabase/rollback/20261201000005_down.sql"
+"${PSQL[@]}" -c "do \$\$ begin assert to_regclass('public.vault_items') is null; assert (select count(*) from public.notes where title = 'Comissão') = 1; assert (select count(*) from public.projects where name = 'Afiliados') = 1; end \$\$;"
+"${PSQL[@]}" -f "$ROOT/supabase/migrations/20261201000005_life_os.sql"
+echo "REVERSÃO E REAPLICAÇÃO DA 3.0 OK"
 # A reversão da 2.0 remove só o que ela criou e pode ser reaplicada.
 "${PSQL[@]}" -f "$ROOT/supabase/rollback/20261120000004_down.sql"
 "${PSQL[@]}" -c "do \$\$ begin assert to_regclass('public.automations') is null; assert to_regclass('public.tasks') is not null; end \$\$;"

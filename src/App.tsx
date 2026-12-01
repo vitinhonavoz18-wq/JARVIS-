@@ -20,6 +20,13 @@ const Login = lazy(() => import('@/pages/Login.tsx'));
 const Executive = lazy(() => import('@/pages/Executive.tsx'));
 const AutomationStudio = lazy(() => import('@/pages/AutomationStudio.tsx'));
 const AiEngine = lazy(() => import('@/pages/AiEngine.tsx'));
+const MyLife = lazy(() => import('@/pages/MyLife.tsx'));
+const Brain = lazy(() => import('@/pages/Brain.tsx'));
+const Companies = lazy(() => import('@/pages/Companies.tsx'));
+const Decisions = lazy(() => import('@/pages/Decisions.tsx'));
+const NeuralMap = lazy(() => import('@/pages/NeuralMap.tsx'));
+const Vault = lazy(() => import('@/pages/Vault.tsx'));
+const More = lazy(() => import('@/pages/More.tsx'));
 
 function Loading() {
   return <div className="grid h-full place-items-center"><Spinner className="h-7 w-7" /></div>;
@@ -60,6 +67,15 @@ function Gate() {
             <Route path="executivo" element={<Executive />} />
             <Route path="automacoes" element={<AutomationStudio />} />
             <Route path="ai-engine" element={<AiEngine />} />
+            <Route path="vida" element={<MyLife />} />
+            <Route path="cerebro" element={<Brain />} />
+            <Route path="cerebro/empresas" element={<Companies />} />
+            <Route path="cerebro/empresas/:id" element={<Companies />} />
+            <Route path="cerebro/decisoes" element={<Decisions />} />
+            <Route path="cerebro/mapa" element={<NeuralMap />} />
+            <Route path="cerebro/memorias" element={<Knowledge />} />
+            <Route path="cerebro/cofre" element={<Vault />} />
+            <Route path="mais" element={<More />} />
             <Route path="*" element={<Dashboard />} />
           </Route>
         </Routes>

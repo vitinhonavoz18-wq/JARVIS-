@@ -1,5 +1,9 @@
 # Dependências externas ainda necessárias
 
+> ⚠ **Urgente (01/12/2026):** a publicação automática falha desde 23/11 com
+> `Invalid access token format. Must be like sbp_...`. O segredo `SUPABASE_ACCESS_TOKEN` do GitHub precisa ser um
+> *Personal Access Token* do Supabase (começa com `sbp_`), gerado em supabase.com › Account › Access Tokens.
+
 | Item | Para quê | Onde obter | Custo |
 |---|---|---|---|
 | Projeto Supabase exclusivo | Login, sincronização, push, anexos | supabase.com | Plano gratuito atende uso pessoal |

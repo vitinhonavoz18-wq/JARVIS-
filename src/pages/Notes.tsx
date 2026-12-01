@@ -1,6 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Search, Pin, Star, Trash2, RotateCcw, Mic, FolderKanban, History, Paperclip, NotebookPen, ArrowLeft, Tag, Folder } from 'lucide-react';
+import { Plus, Search, Pin, Star, Trash2, RotateCcw, Mic, FolderKanban, History, Paperclip, NotebookPen, ArrowLeft, Tag, Folder, ShieldAlert, Lock, Building2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import type { BrainKind } from '@/core/types.ts';
+import { hasSecret, redactSecrets } from '@/core/brain/secrets.ts';
+import { KIND_LABEL } from '@/core/brain/classify.ts';
 import type { Note } from '@/core/types.ts';
 import { useApp, useRows } from '@/lib/app.tsx';
 import { useJarvis } from '@/lib/jarvis.tsx';
@@ -9,7 +13,7 @@ import { DEFAULT_PHASES } from '@/core/agent/tools.ts';
 import { formatRelativeDay, formatTime } from '@/core/time.ts';
 import { listenOnce, voiceSupport } from '@/lib/voice.ts';
 import { supabase } from '@/lib/supabase.ts';
-import { Button, Card, EmptyState, Input, PageHeader, Segmented, Spinner, Badge } from '@/components/ui/index.tsx';
+import { Button, Card, EmptyState, Input, PageHeader, Segmented, Spinner, Badge, Select } from '@/components/ui/index.tsx';
 import { cn } from '@/lib/cn.ts';
 
 const NoteEditor = lazy(() => import('@/components/NoteEditor.tsx').then((m) => ({ default: m.NoteEditor })));
@@ -22,6 +26,8 @@ export default function Notes() {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<Filter>('all');
   const [folder, setFolder] = useState('');
+  const [kind, setKind] = useState<BrainKind | ''>((params.get('tipo') as BrainKind) || '');
+  const [companyFilter, setCompanyFilter] = useState(params.get('empresa') ?? '');
   const [q, setQ] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(params.get('id'));
   const notes = useRows('notes', { order: [{ field: 'updated_at', asc: false }] });
@@ -41,6 +47,8 @@ export default function Notes() {
     if (filter === 'pinned') rows = rows.filter((n) => n.pinned);
     if (filter === 'favorite') rows = rows.filter((n) => n.favorite);
     if (folder) rows = rows.filter((n) => n.folder === folder);
+    if (kind) rows = rows.filter((n) => (n.kind ?? 'note') === kind);
+    if (companyFilter) rows = rows.filter((n) => n.company_id === companyFilter);
     if (q.trim()) {
       const terms = q.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/\s+/);
       rows = rows.filter((n) => {
@@ -49,7 +57,7 @@ export default function Notes() {
       });
     }
     return [...rows].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [notes.data, filter, folder, q]);
+  }, [notes.data, filter, folder, q, kind, companyFilter]);
 
   const selected = (notes.data ?? []).find((n) => n.id === selectedId) ?? null;
 
@@ -64,7 +72,7 @@ export default function Notes() {
   }, [params]);
 
   const create = async () => {
-    const n = await app.repo.table('notes').insert({ title: '', content: '', content_text: '', folder: folder || null, tags: [], source: 'manual' });
+    const n = await app.repo.table('notes').insert({ title: '', content: '', content_text: '', folder: folder || null, tags: [], source: 'manual', kind: kind || 'note', company_id: companyFilter || null });
     setFilter('all');
     setSelectedId(n.id);
   };
@@ -79,6 +87,13 @@ export default function Notes() {
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Pesquisar nas notas" className="pl-9" aria-label="Pesquisar nas notas" />
           </div>
           <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'Todas' }, { value: 'pinned', label: 'Fixadas' }, { value: 'favorite', label: 'Favoritas' }, { value: 'trash', label: 'Lixeira' }]} />
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tipo de item">
+            <button onClick={() => setKind('')} className={cn('rounded-full border px-2.5 py-1 text-xs cursor-pointer', !kind ? 'border-cyan/50 text-cyan' : 'border-line text-muted')}>Todos os tipos</button>
+            {(Object.keys(KIND_LABEL) as BrainKind[]).filter((k) => k === kind || (notes.data ?? []).some((n) => !n.deleted_at && (n.kind ?? 'note') === k)).map((k) => (
+              <button key={k} onClick={() => setKind(k === kind ? '' : k)} aria-pressed={kind === k} className={cn('rounded-full border px-2.5 py-1 text-xs cursor-pointer', kind === k ? 'border-cyan/50 text-cyan' : 'border-line text-muted')}>{KIND_LABEL[k]}</button>
+            ))}
+          </div>
+          {companyFilter && <Button variant="ghost" size="sm" onClick={() => setCompanyFilter('')}><Building2 className="h-3.5 w-3.5" /> Limpar filtro de empresa</Button>}
           {folders.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               <button onClick={() => setFolder('')} className={cn('rounded-full border px-2.5 py-1 text-xs cursor-pointer', !folder ? 'border-cyan/50 text-cyan' : 'border-line text-muted')}>Todas as pastas</button>
@@ -99,9 +114,11 @@ export default function Notes() {
                     <div className="flex items-center gap-1.5">
                       {n.pinned && <Pin className="h-3 w-3 text-cyan" />}
                       {n.favorite && <Star className="h-3 w-3 text-warn" />}
+                      {(n.has_secret || hasSecret(n.content_text)) && <Lock className="h-3 w-3 text-danger" aria-label="Contém credencial — prévia mascarada" />}
                       <p className="truncate text-sm font-medium">{n.title || 'Sem título'}</p>
+                      {n.kind && n.kind !== 'note' && <span className="ml-auto shrink-0 text-[10px] text-violet">{KIND_LABEL[n.kind]}</span>}
                     </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-muted">{n.content_text || 'Nota vazia'}</p>
+                    <p className="mt-1 line-clamp-2 text-xs text-muted">{redactSecrets(n.content_text) || 'Nota vazia'}</p>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted">
                       <span>{formatRelativeDay(n.updated_at, new Date(), tz)}</span>
                       {n.folder && <span>· {n.folder}</span>}
@@ -221,6 +238,19 @@ function NotePanel({ note, onBack }: { note: Note; onBack: () => void }) {
         className="mb-3 w-full bg-transparent font-display text-2xl font-semibold focus:outline-none"
         aria-label="Título da nota"
       />
+      {(note.has_secret || hasSecret(note.content_text)) && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-sm">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-danger" />
+          <span className="flex-1">Esta nota parece conter senha, token ou chave. Ela não é enviada à IA, mas fica legível aqui. Mova para o Cofre cifrado e troque a credencial.</span>
+          <Link to={`/cerebro/cofre?nota=${note.id}`} className="font-medium text-cyan hover:underline">Proteger no Cofre</Link>
+        </div>
+      )}
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <Select value={note.kind ?? 'note'} onChange={(e) => update({ kind: e.target.value as BrainKind })} className="h-8 w-auto text-xs" aria-label="Tipo do item">
+          {(Object.keys(KIND_LABEL) as BrainKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+        </Select>
+        <CompanySelect value={note.company_id ?? null} onChange={(company_id) => update({ company_id })} />
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
         <span className="inline-flex items-center gap-1 text-muted"><Folder className="h-3.5 w-3.5" />
           <input defaultValue={note.folder ?? ''} onBlur={(e) => update({ folder: e.target.value.trim() || null })} placeholder="Pasta" className="w-28 bg-transparent focus:outline-none" aria-label="Pasta" />
@@ -233,7 +263,7 @@ function NotePanel({ note, onBack }: { note: Note; onBack: () => void }) {
         </span>
       </div>
       <Suspense fallback={<Spinner />}>
-        <NoteEditor html={note.content} onChange={(html, text) => queue({ content: html, content_text: text })} appendRef={appendRef} />
+        <NoteEditor html={note.content} onChange={(html, text) => queue({ content: html, content_text: text, has_secret: hasSecret(`${title}\n${text}`) })} appendRef={appendRef} />
       </Suspense>
 
       {app.mode === 'cloud' && <Attachments noteId={note.id} />}
@@ -252,6 +282,16 @@ function NotePanel({ note, onBack }: { note: Note; onBack: () => void }) {
         </details>
       )}
     </Card>
+  );
+}
+
+function CompanySelect({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
+  const companies = useRows('companies', { order: [{ field: 'name', asc: true }] });
+  return (
+    <Select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} className="h-8 w-auto text-xs" aria-label="Empresa relacionada">
+      <option value="">Sem empresa</option>
+      {(companies.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </Select>
   );
 }
 
