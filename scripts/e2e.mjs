@@ -88,6 +88,18 @@ await page.getByRole('tab', { name: 'Linha do tempo' }).click();
 await page.waitForTimeout(500);
 check('Agenda — reunião visível na linha do tempo', await page.getByText('Reunião').first().isVisible());
 await page.getByRole('tab', { name: 'Semana' }).click();
+await page.getByLabel('Título do lembrete').fill('Revisar o dia');
+await page.getByLabel('Horário do lembrete').fill('2026-11-23T18:00');
+await page.getByRole('button', { name: 'Agendar lembrete' }).click();
+const cancelReminder = page.getByRole('button', { name: 'Cancelar lembrete Revisar o dia' });
+await cancelReminder.waitFor({ timeout: 5000 });
+await page.reload();
+await cancelReminder.waitFor({ timeout: 5000 });
+check('Agenda — lembrete persiste após recarregar', await cancelReminder.isVisible());
+page.once('dialog', (dialog) => dialog.accept());
+await cancelReminder.click();
+await cancelReminder.waitFor({ state: 'hidden', timeout: 5000 });
+check('Agenda — cancelamento remove o aviso pendente', await cancelReminder.count() === 0);
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/04-agenda.png` });
 
 // Notas: criar e editar
@@ -143,6 +155,17 @@ await page.goto(`${BASE}/executivo`);
 await page.waitForTimeout(800);
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/09-executivo.png` });
 
+await page.goto(`${BASE}/conversar`);
+await command('Jarvis, como está meu celular?');
+check('Chat — diagnóstico do dispositivo usa estado local', await page.getByText(/Rede:.*Bateria:.*Armazenamento:/).isVisible());
+await page.goto(`${BASE}/configuracoes`);
+await page.getByLabel('Proatividade', { exact: true }).selectOption('advanced');
+await page.getByLabel('Início do silêncio').fill('21:30');
+await page.reload();
+check('Configurações — proatividade e horário silencioso persistem',
+  await page.getByLabel('Proatividade', { exact: true }).inputValue() === 'advanced'
+  && await page.getByLabel('Início do silêncio').inputValue() === '21:30');
+
 // Dashboard com dados + mobile
 await page.goto(BASE);
 await page.waitForTimeout(1200);
@@ -158,6 +181,15 @@ check('Mobile — navegação inferior visível', await m.getByRole('navigation'
 const overflow = await m.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check('Mobile — sem rolagem horizontal', !overflow);
 if (SHOTS) await m.screenshot({ path: `${SHOTS}/07-mobile.png` });
+
+await ctx.setOffline(true);
+await page.getByRole('img', { name: 'Núcleo JARVIS: Offline' }).waitFor({ timeout: 5000 });
+check('Dashboard — núcleo reage à perda de rede', await page.getByRole('img', { name: 'Núcleo JARVIS: Offline' }).isVisible());
+await ctx.setOffline(false);
+await page.getByRole('img', { name: 'Núcleo JARVIS: Pronto' }).waitFor({ timeout: 5000 });
+await m.getByRole('link', { name: 'Dispositivo' }).click();
+await m.getByText('Bateria', { exact: true }).waitFor({ timeout: 5000 });
+check('Mobile — diagnóstico acessível pelo cabeçalho', await m.getByText('Bateria', { exact: true }).isVisible());
 
 check('Sem erros de JavaScript no console', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close();

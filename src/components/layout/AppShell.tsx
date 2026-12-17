@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  LayoutDashboard, MessageSquareText, CalendarDays, CheckSquare, NotebookPen, FolderKanban, Repeat, Library, BarChart3, Settings,
+  LayoutDashboard, MessageSquareText, CalendarDays, CheckSquare, NotebookPen, FolderKanban, Repeat, Library, BarChart3, Settings, Smartphone,
   Search, Plus, Target, Cloud, HardDrive, Mic, X, BellRing, Building2, Workflow, Cpu, WifiOff, CalendarPlus, AlarmClock,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -26,6 +26,7 @@ export const NAV = [
   { to: '/conhecimento', label: 'Conhecimento', icon: Library },
   { to: '/relatorios', label: 'Relatórios', icon: BarChart3 },
   { to: '/ai-engine', label: 'AI Engine', icon: Cpu },
+  { to: '/dispositivo', label: 'Dispositivo', icon: Smartphone },
   { to: '/configuracoes', label: 'Configurações', icon: Settings },
 ];
 
@@ -220,6 +221,9 @@ export function AppShell() {
               <button onClick={() => setPaletteOpen(true)} className="grid h-11 w-11 place-items-center rounded-xl text-muted hover:text-ink cursor-pointer" aria-label="Pesquisar">
                 <Search className="h-5 w-5" />
               </button>
+              <NavLink to="/dispositivo" className="grid h-11 w-11 place-items-center rounded-xl text-muted hover:text-ink" aria-label="Dispositivo">
+                <Smartphone className="h-5 w-5" />
+              </NavLink>
               <NavLink to="/configuracoes" className="grid h-11 w-11 place-items-center rounded-xl text-muted hover:text-ink" aria-label="Configurações">
                 <Settings className="h-5 w-5" />
               </NavLink>

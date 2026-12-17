@@ -8,6 +8,7 @@ import { enablePush, notificationSupport, permissionState, disablePush } from '@
 import { executeCall } from '@/core/agent/agent.ts';
 import { toLocalIso, formatRelativeDay, formatTime } from '@/core/time.ts';
 import { isCloud, supabase } from '@/lib/supabase.ts';
+import { proactivitySettings, saveProactivity, type Proactivity } from '@/lib/proactivity.ts';
 import { clearLocalData } from '@/lib/localStore.ts';
 import { Button, Card, Field, Input, PageHeader, Select, Switch, Badge } from '@/components/ui/index.tsx';
 import { ShortcutSettings } from '@/components/ShortcutSettings.tsx';
@@ -15,7 +16,7 @@ import { GraphicsSettings } from '@/components/GraphicsSettings.tsx';
 
 const TZS = ['America/Bahia', 'America/Sao_Paulo', 'America/Recife', 'America/Fortaleza', 'America/Belem', 'America/Manaus', 'America/Cuiaba', 'America/Porto_Velho', 'America/Rio_Branco', 'America/Noronha', 'Europe/Lisbon', 'America/New_York', 'UTC'];
 const MEM_CATS: [string, string][] = [['tratamento', 'Forma de tratamento'], ['horarios', 'Horários habituais'], ['comunicacao', 'Comunicação'], ['trabalho', 'Trabalho'], ['projetos', 'Projetos'], ['notificacoes', 'Notificações'], ['rotinas', 'Rotinas'], ['geral', 'Geral']];
-const ALL_TABLES: TableName[] = ['user_preferences', 'tasks', 'task_subtasks', 'notes', 'note_versions', 'calendar_events', 'reminders', 'projects', 'routines', 'routine_logs', 'focus_sessions', 'user_memories', 'conversations', 'conversation_messages', 'ai_action_logs'];
+const ALL_TABLES: TableName[] = ['user_preferences', 'tasks', 'task_subtasks', 'notes', 'note_versions', 'calendar_events', 'reminders', 'projects', 'routines', 'routine_logs', 'focus_sessions', 'user_memories', 'conversations', 'conversation_messages', 'ai_action_logs', 'goals', 'expenses', 'alerts', 'task_history'];
 
 function Section({ icon, title, desc, children }: { icon: ReactNode; title: string; desc?: string; children: ReactNode }) {
   return (
@@ -143,6 +144,7 @@ export default function Settings() {
             <Field label="Silêncio até"><Input type="time" value={prefs.quiet_hours_end?.slice(0, 5) ?? ''} onChange={(e) => set({ quiet_hours_end: e.target.value || null })} /></Field>
             <Field label="Antecedência padrão"><Select value={prefs.default_reminder_minutes} onChange={(e) => set({ default_reminder_minutes: Number(e.target.value) })}>{[0, 5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m ? `${m} min` : 'Na hora'}</option>)}</Select></Field>
           </div>
+          <ProactivitySettings key={app.repo.userId} userId={app.repo.userId} />
           <Row label="Briefing da manhã ao abrir o app"><Switch checked={prefs.morning_briefing} onCheckedChange={(v) => set({ morning_briefing: v })} label="Briefing da manhã" /></Row>
         </Section>
 
@@ -198,6 +200,34 @@ export default function Settings() {
           </div>
         </Section>
       </div>
+    </div>
+  );
+}
+
+function ProactivitySettings({ userId }: { userId: string }) {
+  const [settings, setSettings] = useState(() => proactivitySettings(userId));
+  const change = (patch: Partial<Proactivity>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    saveProactivity(userId, next);
+  };
+  return (
+    <div className="space-y-3">
+      <Field label="Proatividade">
+        <Select aria-label="Proatividade" value={settings.level} onChange={(e) => change({ level: e.target.value as Proactivity['level'] })}>
+          <option value="off">Somente quando solicitado</option>
+          <option value="important">Apenas conflitos da agenda</option>
+          <option value="balanced">Equilibrada</option>
+          <option value="advanced">Avançada</option>
+        </Select>
+      </Field>
+      <p className="text-xs text-muted">Alertas na tela deste dispositivo, enquanto o app estiver aberto.</p>
+      {settings.level !== 'off' && (
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Silêncio a partir de"><Input aria-label="Início do silêncio" type="time" value={settings.quietStart} onChange={(e) => e.target.value && change({ quietStart: e.target.value })} /></Field>
+          <Field label="Silêncio até"><Input aria-label="Fim do silêncio" type="time" value={settings.quietEnd} onChange={(e) => e.target.value && change({ quietEnd: e.target.value })} /></Field>
+        </div>
+      )}
     </div>
   );
 }

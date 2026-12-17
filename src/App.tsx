@@ -6,6 +6,7 @@ import { AppShell } from '@/components/layout/AppShell.tsx';
 import { Button, Spinner } from '@/components/ui/index.tsx';
 import Dashboard from '@/pages/Dashboard.tsx';
 
+const Device = lazy(() => import('@/pages/Device.tsx'));
 const Chat = lazy(() => import('@/pages/Chat.tsx'));
 const Agenda = lazy(() => import('@/pages/Agenda.tsx'));
 const Tasks = lazy(() => import('@/pages/Tasks.tsx'));
@@ -48,6 +49,7 @@ function Gate() {
           <Route element={<AppShell />}>
             <Route index element={<Dashboard />} />
             <Route path="conversar" element={<Chat />} />
+            <Route path="dispositivo" element={<Device />} />
             <Route path="agenda" element={<Agenda />} />
             <Route path="tarefas" element={<Tasks />} />
             <Route path="notas" element={<Notes />} />

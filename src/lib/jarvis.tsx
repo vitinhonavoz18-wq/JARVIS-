@@ -1,7 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { runAgent, metaFrom, type AgentOutput, type Attachment } from '@/core/agent/agent.ts';
 import type { Conversation, ConversationMessage, Reminder } from '@/core/types.ts';
+import { normalizeText } from '@/core/data/repo.ts';
 import { uuid } from '@/core/data/memoryRepo.ts';
+import { deviceCommand, readDevice } from './device.ts';
+import { startProactivity } from './proactivity.ts';
 import { useApp } from './app.tsx';
 import { listenOnce, premiumVoiceAvailable, speak, stopSpeaking, voiceSupport, WakeWordListener, type ListenHandle } from './voice.ts';
 import { startInAppReminderLoop, syncNativeLocalNotifications } from './notifications.ts';
@@ -57,6 +60,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
   const [interim, setInterim] = useState('');
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [conversation, setConversation] = useState<Conversation | null>(null);
+  const sending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [wakeActive, setWakeActive] = useState(false);
@@ -112,18 +116,21 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     setMessages([]);
   }, [repo]);
 
-  const memories = useCallback(async () => {
+  const memories = useCallback(async (text: string) => {
     if (!prefs.memory_enabled) return [];
     const rows = await repo.table('user_memories').list({ eq: { active: true }, order: [{ field: 'updated_at', asc: false }], limit: 25 });
-    return rows.map((m) => m.content);
+    const words = new Set(normalizeText(text).match(/\p{L}{4,}/gu));
+    return rows.filter((m) => m.category === 'tratamento' || normalizeText(m.content).match(/\p{L}{4,}/gu)?.some((word) => words.has(word)))
+      .slice(0, 5).map((m) => m.content.slice(0, 300));
   }, [repo, prefs.memory_enabled]);
 
   const send = useCallback(
     async (text: string, opts: { voice?: boolean; attachments?: Attachment[] } = {}) => {
       const clean = text.trim();
-      if (!clean || busy) return null;
+      if (!clean || sending.current) return null;
       const conv = convRef.current;
       if (!conv) return null;
+      sending.current = true;
       setBusy(true);
       setCore('thinking');
       stopSpeaking();
@@ -131,14 +138,22 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         const label = opts.attachments?.length ? `${clean}\n📎 ${opts.attachments.map((a) => a.name).join(', ')}` : clean;
         const userMsg = await repo.table('conversation_messages').insert({ conversation_id: conv.id, role: 'user', content: label.slice(0, 20000), meta: null });
         setMessages((m) => [...m, userMsg]);
-        const history = messages.slice(-10).map((m) => ({ role: m.role === 'user' ? ('user' as const) : ('assistant' as const), content: m.content }));
-        const out = await runAgent({
+        const history = messages.slice(-10).map((m) => ({ role: m.role === 'user' ? ('user' as const) : ('assistant' as const), content: m.content.slice(0, 2000) }));
+        let out: AgentOutput;
+        if (!opts.attachments?.length && deviceCommand(clean)) {
+          const info = await readDevice();
+          out = {
+            reply: `Rede: ${info.connection}. Bateria: ${info.battery}. Armazenamento: ${info.storage}. Veja mais em Dispositivo.`,
+            actions: [], proposal: null, state: {}, via: 'local',
+          };
+        } else out = await runAgent({
           text: clean,
           ctx: app.toolCtx(opts.voice ? 'voice' : 'ai'),
           state: conv.state,
           history,
           llm: app.llm,
-          memories: await memories(),
+          loadMemories: () => memories(clean),
+          onExecution: (running) => setCore(running ? 'executing' : 'thinking'),
           requestId: userMsg.id,
           conversationId: conv.id,
           attachments: opts.attachments,
@@ -153,7 +168,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         else setCore('idle');
         if (opts.voice && prefs.tts_enabled && (voiceSupport.tts() || premiumVoiceAvailable())) {
           setCore('speaking');
-          await speak(out.reply, { rate: prefs.tts_rate, voice: prefs.tts_voice, onBoundary: () => (level.current = 0.4 + Math.random() * 0.5) });
+          await speak(out.reply, { rate: prefs.tts_rate, voice: prefs.tts_voice, onBoundary: () => { level.current = 0.5; } });
           level.current = 0;
           setCore((c) => (c === 'speaking' ? 'idle' : c));
         }
@@ -164,11 +179,12 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         toast({ title: 'Não foi possível concluir', body: e instanceof Error ? e.message : String(e), tone: 'error' });
         return null;
       } finally {
+        sending.current = false;
         setBusy(false);
-        wakeRef.current?.resume();
+        if (!listenRef.current) wakeRef.current?.resume();
       }
     },
-    [busy, repo, messages, app, memories, prefs.tts_enabled, prefs.tts_rate, prefs.tts_voice, flash, toast],
+    [repo, messages, app, memories, prefs.tts_enabled, prefs.tts_rate, prefs.tts_voice, flash, toast],
   );
 
   const confirmProposal = useCallback(async () => {
@@ -237,6 +253,11 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     syncNativeLocalNotifications(repo).catch(() => {});
     return stop;
   }, [status, repo, toast]);
+
+  useEffect(() => {
+    if (status !== 'ready') return;
+    return startProactivity(repo, prefs.timezone, (title, body) => toast({ title, body, tone: 'info' }));
+  }, [status, repo, prefs.timezone, toast]);
 
   // Atalhos de teclado globais.
   useEffect(() => {

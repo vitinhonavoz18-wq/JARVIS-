@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useOnline } from '@/lib/hooks.ts';
 import { cn } from '@/lib/cn.ts';
 import type { CoreState } from '@/lib/jarvis.tsx';
 import { currentLevel, downgrade, onGraphicsChange, webglAllowed } from '@/lib/graphics.ts';
@@ -27,6 +28,9 @@ let lostCount = 0;
 
 /** Núcleo holográfico: WebGL quando o aparelho permite; senão, versão leve em CSS com os mesmos estados. */
 export function JarvisCore({ state, level, size = 280, className, showLabel = true }: { state: CoreState; level: MutableRefObject<number>; size?: number; className?: string; showLabel?: boolean }) {
+  const online = useOnline();
+  const offline = !online && state === 'idle';
+  const label = offline ? 'Offline' : LABEL[state];
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -55,9 +59,9 @@ export function JarvisCore({ state, level, size = 280, className, showLabel = tr
     const idle = (cb: () => void) => (ric ? ric(cb, { timeout: 2500 }) : globalThis.setTimeout(cb, 1200));
     idle(async () => {
       if (cancelled) return;
-      const mod = await import('./orbScene.ts');
-      if (cancelled || !canvasRef.current) return;
       try {
+        const mod = await import('./orbScene.ts');
+        if (cancelled || !canvasRef.current) return;
         dispose = mod.createOrb(canvasRef.current, () => stateRef.current, () => level.current, {
           quality: currentLevel().level === 'high' ? 'high' : 'balanced',
           onContextLost: () => {
@@ -81,15 +85,15 @@ export function JarvisCore({ state, level, size = 280, className, showLabel = tr
 
   return (
     <div className={cn('relative flex flex-col items-center', className)}>
-      <div className="relative" style={{ width: size, height: size }} role="img" aria-label={`Núcleo JARVIS: ${LABEL[state]}`}>
+      <div className="relative" style={{ width: size, height: size }} role="img" aria-label={`Núcleo JARVIS: ${label}`}>
         <div className={cn('core-halo absolute inset-[18%] rounded-full opacity-40 transition-colors duration-700 bg-gradient-to-br', FALLBACK_COLORS[state])} aria-hidden />
-        <canvas ref={canvasRef} className={cn('pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-700', mode === 'webgl' ? 'opacity-100' : 'opacity-0')} aria-hidden />
-        {mode === 'css' && <CssOrb state={state} />}
+        <canvas key={gfxVersion} ref={canvasRef} className={cn('pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-700', offline && 'hidden', mode === 'webgl' ? 'opacity-100' : 'opacity-0')} aria-hidden />
+        {offline ? <div aria-hidden className="absolute inset-[24%] rounded-full border border-dashed border-muted bg-void" /> : mode === 'css' && <CssOrb state={state} />}
       </div>
       {showLabel && (
         <div className="mt-1 flex items-center gap-2 label-tech" aria-live="polite">
           <span className={cn('h-1.5 w-1.5 rounded-full', state === 'error' ? 'bg-danger' : state === 'success' ? 'bg-success' : 'bg-cyan', state !== 'idle' && 'animate-pulse-soft')} />
-          {LABEL[state]}
+          {label}
         </div>
       )}
     </div>
