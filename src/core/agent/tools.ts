@@ -881,7 +881,7 @@ const cancelReminderTool = tool({
   async run(ctx, i) {
     const t = ctx.repo.table('reminders');
     const r = await t.get(i.reminder_id);
-    if (!r) return { ok: false, message: 'Lembrete não encontrado.' };
+    if (!r || r.status !== 'pending') return { ok: false, message: 'Lembrete pendente não encontrado.' };
     await t.update(r.id, { status: 'cancelled' });
     return { ok: true, message: `Lembrete “${r.title}” cancelado.` };
   },
@@ -1003,7 +1003,9 @@ const startFocus = tool({
   async run(ctx, i) {
     const t = ctx.repo.table('focus_sessions');
     const active = await t.list({ in: { status: ['active', 'paused'] } });
-    for (const s of active) await t.update(s.id, { status: 'cancelled', ended_at: ctx.now.toISOString() });
+    if (active.length) {
+      return { ok: false, message: 'Já existe uma sessão de foco. Conclua ou cancele a sessão atual antes de iniciar outra.', link: '/foco' };
+    }
     const project = await resolveProject(ctx, i.project);
     let taskId: string | null = null;
     let taskTitle: string | null = null;

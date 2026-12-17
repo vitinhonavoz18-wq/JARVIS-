@@ -163,8 +163,10 @@ function markSeen(ids: string[]) {
  */
 export function startInAppReminderLoop(repo: Repo, onDue: (r: Reminder) => void): () => void {
   let stopped = false;
+  let checking = false;
   const check = async () => {
-    if (stopped) return;
+    if (stopped || checking) return;
+    checking = true;
     try {
       const now = new Date();
       const due = await repo.table('reminders').list({
@@ -175,9 +177,11 @@ export function startInAppReminderLoop(repo: Repo, onDue: (r: Reminder) => void)
       const s = seen();
       const fresh = due.filter((r) => !s.has(r.id));
       for (const r of fresh) {
+        if (stopped) return;
         onDue(r);
         if (repo.mode === 'local') {
-          await showSystemNotification(r);
+          // O aviso no app já foi exibido, mesmo se o sistema bloquear a notificação.
+          await showSystemNotification(r).catch((error) => console.warn('Notificação do sistema indisponível', error));
           await repo.table('reminders').update(r.id, { status: 'sent', sent_at: now.toISOString() });
         }
       }
@@ -189,6 +193,8 @@ export function startInAppReminderLoop(repo: Repo, onDue: (r: Reminder) => void)
       markSeen(fresh.map((r) => r.id));
     } catch (e) {
       console.warn('Falha ao verificar lembretes', e);
+    } finally {
+      checking = false;
     }
   };
   check();

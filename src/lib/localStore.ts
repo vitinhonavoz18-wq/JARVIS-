@@ -16,7 +16,7 @@ export const localAdapter: StorageAdapter = {
     try {
       localStorage.setItem(PREFIX + table, JSON.stringify(rows));
     } catch (e) {
-      console.error('Falha ao salvar localmente', e);
+      throw new Error('Não foi possível salvar neste aparelho. Verifique o espaço livre e as permissões do navegador.', { cause: e });
     }
   },
 };

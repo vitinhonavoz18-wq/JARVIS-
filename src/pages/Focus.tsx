@@ -47,7 +47,7 @@ export default function Focus() {
     : { status: 'paused', paused_at: new Date().toISOString() });
   const stop = async (status: 'completed' | 'cancelled') => {
     const r = await executeCall(app.toolCtx('manual'), { tool: 'stop_focus_session', input: { status } });
-    toast({ title: r.message, tone: 'success' });
+    toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
   };
 
   if (s) {

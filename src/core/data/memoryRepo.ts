@@ -80,8 +80,9 @@ export class MemoryRepo implements Repo {
     return rows;
   }
 
-  private persist(name: string) {
-    this.storage?.save(name, this.rows(name));
+  private persist(name: string, rows: Row[]) {
+    this.storage?.save(name, rows);
+    this.data.set(name, rows);
     this.listeners.forEach((l) => l(name));
   }
 
@@ -112,25 +113,24 @@ export class MemoryRepo implements Repo {
           updated_at: now,
         } as unknown as Row;
         if (self.rows(name).some((r) => r.id === full.id)) throw new Error('duplicate key');
-        self.rows(name).push(full);
-        self.persist(name);
+        self.persist(name, [...self.rows(name), full]);
         return structuredClone(full) as unknown as T;
       },
       async update(id, patch) {
-        const rows = self.rows(name);
+        const rows = [...self.rows(name)];
         const i = rows.findIndex((x) => x.id === id && x.user_id === self.userId);
         if (i < 0) throw new Error('Registro não encontrado');
         const { id: _i, user_id: _u, created_at: _c, ...safe } = patch as Record<string, unknown>;
         rows[i] = { ...rows[i], ...safe, updated_at: new Date().toISOString() };
-        self.persist(name);
+        self.persist(name, rows);
         return structuredClone(rows[i]) as unknown as T;
       },
       async remove(id) {
-        const rows = self.rows(name);
+        const rows = [...self.rows(name)];
         const i = rows.findIndex((x) => x.id === id && x.user_id === self.userId);
         if (i >= 0) {
           rows.splice(i, 1);
-          self.persist(name);
+          self.persist(name, rows);
         }
       },
     };

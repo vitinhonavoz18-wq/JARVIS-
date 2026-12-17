@@ -7,8 +7,10 @@ import { useNow } from '@/lib/hooks.ts';
 import { loadEventsInRange, type EventInstance } from '@/core/agent/insights.ts';
 import { addDaysLocal, dayRangeUtc, localDateKey, localDateOf, MONTHS_PT, WEEKDAYS_SHORT_PT, weekdayOfLocal, formatTimeSpoken, formatRelativeDay, zonedParts, toLocalIso, type LocalDate, formatWhen } from '@/core/time.ts';
 import { describeRule } from '@/core/agent/recurrence.ts';
-import { Button, Card, EmptyState, PageHeader, Segmented, Spinner, Badge } from '@/components/ui/index.tsx';
+import { Button, Card, EmptyState, PageHeader, Segmented, Spinner, Badge, Input } from '@/components/ui/index.tsx';
 import { EventDialog, TaskDialog } from '@/components/forms.tsx';
+import { useJarvis } from '@/lib/jarvis.tsx';
+import { executeCall } from '@/core/agent/agent.ts';
 import { cn } from '@/lib/cn.ts';
 
 type View = 'day' | 'week' | 'month' | 'upcoming';
@@ -42,8 +44,6 @@ export default function Agenda() {
 
   const events = useDerived(['events', localDateKey(from), localDateKey(to), app.version], (repo) => loadEventsInRange(repo, from, to, tz));
   const tasks = useRows('tasks', { isNull: ['deleted_at'], gte: { due_at: dayRangeUtc(from, tz).start.toISOString() }, lt: { due_at: dayRangeUtc(to, tz).end.toISOString() } });
-  const reminders = useRows('reminders', { eq: { status: 'pending' }, gte: { remind_at: now.toISOString() }, order: [{ field: 'remind_at' }], limit: 20 });
-
   useEffect(() => {
     if (params.get('novo') === '1') {
       setCreating(localDateKey(localDateOf(new Date(), tz)));
@@ -156,19 +156,7 @@ export default function Agenda() {
         <Upcoming events={events.data ?? []} tasks={(tasks.data ?? []).filter((t) => t.status !== 'done')} tz={tz} now={now} onEvent={setEditing} onTask={setEditingTask} />
       )}
 
-      {Boolean(reminders.data?.length) && (
-        <Card className="mt-6 p-4">
-          <p className="label-tech mb-3 flex items-center gap-1.5"><Bell className="h-3.5 w-3.5" /> Próximos lembretes programados</p>
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {reminders.data!.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-sm">
-                <span className="truncate">{r.title}</span>
-                <span className="shrink-0 text-xs text-muted">{formatWhen(r.remind_at, false, now, tz)}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+      <Reminders now={now} tz={tz} />
 
       <EventDialog open={creating !== null} onOpenChange={(v) => !v && setCreating(null)} defaultDate={creating ?? undefined} />
       <EventDialog open={Boolean(editing)} onOpenChange={(v) => !v && setEditing(null)} event={editing} />
@@ -261,5 +249,66 @@ function Upcoming({ events, tasks, tz, now, onEvent, onTask }: { events: EventIn
         </div>
       ))}
     </div>
+  );
+}
+
+function Reminders({ now, tz }: { now: Date; tz: string }) {
+  const app = useApp();
+  const { toast } = useJarvis();
+  const pending = useRows('reminders', { eq: { status: 'pending' }, order: [{ field: 'remind_at' }] });
+  const missed = useRows('reminders', { eq: { status: 'failed' }, order: [{ field: 'remind_at', asc: false }], limit: 5 });
+  const [title, setTitle] = useState('');
+  const [at, setAt] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function save(id?: string) {
+    if (busy || (id && !window.confirm('Cancelar este lembrete?'))) return;
+    setBusy(true);
+    try {
+      const result = await executeCall(app.toolCtx('manual'), id
+        ? { tool: 'cancel_reminder', input: { reminder_id: id } }
+        : { tool: 'create_reminder', input: { title: title.trim(), at } },
+        { bypassConfirm: Boolean(id) });
+      toast({ title: result.message, tone: result.ok ? 'success' : 'error' });
+      if (result.ok && !id) {
+        setTitle('');
+        setAt('');
+      }
+    } catch {
+      toast({ title: 'Não foi possível salvar o lembrete.', tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="mt-6 p-4">
+      <h2 className="label-tech flex items-center gap-2"><Bell className="h-4 w-4" /> Lembretes</h2>
+      <p className="my-3 text-xs text-muted">Horários em {tz}. {app.mode === 'local' && 'Mantenha o app aberto para receber os avisos.'}</p>
+      <form className="grid gap-2 md:grid-cols-[1fr_auto_auto]" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Input aria-label="Título do lembrete" placeholder="Do que precisa se lembrar?" required maxLength={200}
+          value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+        <Input className="min-w-0" aria-label="Horário do lembrete" type="datetime-local" required min={toLocalIso(now, tz)}
+          value={at} disabled={busy} onChange={(e) => setAt(e.target.value)} />
+        <Button disabled={busy || !title.trim() || !at}>Agendar lembrete</Button>
+      </form>
+      {pending.isError || missed.isError ? <p role="alert">Erro ao buscar lembretes.</p> : null}
+      <ul className="mt-3 divide-y divide-line">
+        {[...(pending.data ?? []), ...(missed.data ?? [])].map((r) => (
+          <li key={r.id} className="flex items-center justify-between gap-2 py-3 text-sm">
+            <div className="min-w-0">
+              <p className="break-words">{r.title}</p>
+              <p className="text-xs text-muted">{r.status === 'failed' && 'Não entregue · '}{formatWhen(r.remind_at, false, now, tz)}</p>
+            </div>
+            {r.status === 'pending'
+              ? <Button size="sm" variant="ghost" disabled={busy} aria-label={'Cancelar lembrete ' + r.title} onClick={() => save(r.id)}>Cancelar</Button>
+              : <Button size="sm" variant="soft" disabled={busy || Boolean(title.trim())} onClick={() => {
+                  setTitle(r.title);
+                  setAt(toLocalIso(new Date(Date.now() + 15 * 60000), tz));
+                }}>Usar título</Button>}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
