@@ -40,8 +40,15 @@ const SECURITY = {
 export default {
   async fetch(request) {
     const url = new URL(request.url);
-    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Método não permitido', { status: 405 });
-    let path = decodeURIComponent(url.pathname);
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return new Response('Método não permitido', { status: 405, headers: { ...SECURITY, Allow: 'GET, HEAD' } });
+    }
+    let path;
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response('Caminho inválido', { status: 400, headers: SECURITY });
+    }
     let f = FILES[path] ?? FILES[path.replace(/\\/$/, '') + '/index.html'];
     // Rotas do aplicativo (/agenda, /tarefas, …) caem no index.html.
     if (!f && !/\\.[a-z0-9]+$/i.test(path)) { f = FILES['/index.html']; path = '/index.html'; }
