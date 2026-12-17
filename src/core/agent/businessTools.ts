@@ -455,7 +455,7 @@ const weeklyReport = tool({
 export interface PlanItem { task: Task; start: Date; end: Date }
 
 /** Encaixa tarefas pendentes sem horário nas janelas livres do dia, sem mexer em compromissos. */
-export async function buildDayPlan(ctx: ToolContext, dateKey?: string): Promise<{ plan: PlanItem[]; unplaced: Task[]; date: string }> {
+export async function buildDayPlan(ctx: ToolContext, dateKey?: string, period?: 'morning' | 'afternoon'): Promise<{ plan: PlanItem[]; unplaced: Task[]; date: string }> {
   const day = dateKey ? parseLocalDateKey(dateKey) : localDateOf(ctx.now, ctx.tz);
   const key = localDateKey(day);
   const events = await loadEventsInRange(ctx.repo, day, day, ctx.tz);
@@ -464,7 +464,12 @@ export async function buildDayPlan(ctx: ToolContext, dateKey?: string): Promise<
   // Tarefas com horário ocupam 30 min na agenda.
   const busy = [...events, ...timedTasks.map((t) => ({ event: { all_day: false } as never, start: new Date(t.due_at!), end: new Date(new Date(t.due_at!).getTime() + 30 * 60000), key: t.id }))];
   const now = key === localDateKey(localDateOf(ctx.now, ctx.tz)) ? ctx.now : zonedToUtc(day.year, day.month, day.day, 0, 0, ctx.tz);
-  const slots = computeFreeSlots(day, busy as never, ctx.tz, now).map((s) => ({ start: new Date(Math.ceil(s.start.getTime() / 900000) * 900000), end: s.end }));
+  const noon = zonedToUtc(day.year, day.month, day.day, 12, 0, ctx.tz);
+  const slots = computeFreeSlots(day, busy as never, ctx.tz, now).map((slot) => {
+    const start = period === 'afternoon' && slot.start < noon ? noon : slot.start;
+    const end = period === 'morning' && slot.end > noon ? noon : slot.end;
+    return { start: new Date(Math.ceil(start.getTime() / 900000) * 900000), end };
+  });
   const allDayToday = (await ctx.repo.table('tasks').list({ gte: { due_at: dayRangeUtc(day, ctx.tz).start.toISOString() }, lt: { due_at: dayRangeUtc(day, ctx.tz).end.toISOString() }, isNull: ['deleted_at'] }))
     .filter((t) => t.all_day && t.status === 'todo');
   const isToday = key === localDateKey(localDateOf(ctx.now, ctx.tz));
@@ -491,13 +496,13 @@ const planDay = tool({
   name: 'plan_day',
   description: 'Sugere um planejamento do dia encaixando tarefas sem horário nas janelas livres da agenda. Não altera compromissos; só aplica após aprovação.',
   readOnly: true, risk: 'read',
-  schema: z.object({ date: LocalDate.optional() }),
+  schema: z.object({ date: LocalDate.optional(), period: z.enum(['morning', 'afternoon']).optional() }),
   async run(ctx, i) {
-    const { plan, unplaced, date } = await buildDayPlan(ctx, i.date);
-    if (!plan.length) return { ok: true, message: unplaced.length ? 'Não há janelas livres suficientes hoje para as tarefas pendentes.' : 'Não há tarefas sem horário para organizar.', data: { plan: [] } };
+    const { plan, unplaced, date } = await buildDayPlan(ctx, i.date, i.period);
+    if (!plan.length) return { ok: true, message: unplaced.length ? 'Não há janelas livres suficientes no período para as tarefas pendentes.' : 'Não há tarefas sem horário para organizar.', data: { plan: [] } };
     return {
       ok: true,
-      message: `Sugestão de planejamento:\n${plan.map((p) => `• ${formatTimeSpoken(p.start, ctx.tz)}–${formatTimeSpoken(p.end, ctx.tz)} ${p.task.title}`).join('\n')}${unplaced.length ? `\nSem espaço hoje: ${unplaced.map((t) => t.title).join(', ')}.` : ''}`,
+      message: `Sugestão de planejamento:\n${plan.map((p) => `• ${formatTimeSpoken(p.start, ctx.tz)}–${formatTimeSpoken(p.end, ctx.tz)} ${p.task.title}`).join('\n')}${unplaced.length ? `\nSem espaço no período: ${unplaced.map((t) => t.title).join(', ')}.` : ''}`,
       data: { date, plan: plan.map((p) => ({ task_id: p.task.id, title: p.task.title, start: toLocalIso(p.start, ctx.tz) })) },
     };
   },

@@ -26,7 +26,7 @@ export interface Temporal {
 
 export type SpecialAction =
   | { action: 'run_automation'; query: string }
-  | { action: 'plan_day'; date?: string }
+  | { action: 'plan_day'; date?: string; period?: 'morning' | 'afternoon' }
   | { action: 'project_query'; project: string; text: string }
   | { action: 'create_automation'; goal: string }
   | { action: 'suggest_postpone'; date: string }
@@ -764,7 +764,7 @@ function parseBusiness(original: string, n: string, ctx: ParseCtx): ParseResult 
   if (/relatorio semanal|resumo da semana|relatorio da semana/.test(n)) return { kind: 'calls', calls: [{ tool: 'generate_weekly_report', input: {} }] };
   if (/(organiz\w*|planej\w*|monte|montar)\s+(o\s+|a\s+)?(meu dia|minha manha|minha tarde|minha agenda de hoje|o dia)/.test(n)) {
     const t = extractTemporal(original, ctx);
-    return { kind: 'special', special: { action: 'plan_day', date: t.date ? localDateKey(t.date) : undefined } };
+    return { kind: 'special', special: { action: 'plan_day', date: t.date ? localDateKey(t.date) : undefined, period: /\bminha manha\b/.test(n) ? 'morning' : /\bminha tarde\b/.test(n) ? 'afternoon' : undefined } };
   }
 
   // Despesas

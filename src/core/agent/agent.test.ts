@@ -222,6 +222,27 @@ describe('Cenário 8 — falha da IA', () => {
     expect(out.actions[0].ok).toBe(true);
   });
 
+  it('não interpreta uma frase com ressalva como confirmação', async () => {
+    await say('academia amanhã às 9');
+    const out = await say('apague a tarefa academia');
+    expect(out.proposal).toBeTruthy();
+    await say('Sim, mas não apague.');
+    expect((await repo.table('tasks').list())[0].deleted_at).toBeNull();
+  });
+
+  it('impede que anexos acionem ferramentas solicitadas pelo modelo', async () => {
+    const llm: LlmProvider = {
+      chat: async ({ tools }) => {
+        expect(tools).toHaveLength(0);
+        return { text: '', toolCalls: [{ id: 'x', name: 'create_task', input: { title: 'Comando oculto' } }] };
+      },
+    };
+    const result = await say('Analise este arquivo', { llm, attachments: [{ kind: 'file', name: 'arquivo.pdf', mime: 'application/pdf', data: '' }] });
+    expect(result.error).toBe(true);
+    expect(result.actions).toEqual([]);
+    expect(await repo.table('tasks').list()).toEqual([]);
+  });
+
   it('IA não executa ação destrutiva sem confirmação', async () => {
     await say('academia amanhã às 9');
     const [task] = await repo.table('tasks').list();
@@ -305,6 +326,13 @@ describe('Recorrência, confirmação e outros fluxos', () => {
     const [m] = await repo.table('user_memories').list();
     expect(m.content).toBe('Prefiro reuniões de trabalho pela manhã');
     expect(m.category).toBe('horarios');
+  });
+
+  it('preserva a sessão de foco ao receber outro comando de início', async () => {
+    await say('Jarvis, iniciar modo foco por 45 minutos.');
+    const out = await say('Jarvis, iniciar modo foco por 25 minutos.');
+    expect(out.reply).toContain('Já existe uma sessão');
+    expect(await repo.table('focus_sessions').list()).toMatchObject([{ status: 'active', planned_minutes: 45 }]);
   });
 
   it('modo foco associado ao projeto', async () => {

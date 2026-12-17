@@ -176,6 +176,16 @@ describe('Planejador, despesas, follow-up e especialistas', () => {
     expect(out.proposal?.items.join(' ')).toContain('Estudar inglês');
   });
 
+  it('organiza a manhã de amanhã sem sugerir horários da tarde', async () => {
+    await repo.table('calendar_events').insert({
+      title: 'Reunião longa', start_at: '2026-11-21T11:00:00.000Z', end_at: '2026-11-21T14:30:00.000Z',
+    });
+    await repo.table('tasks').insert({ title: 'Estudar inglês', priority: 'high' });
+    const out = await say('amanhã, organize minha manhã');
+    expect(out.reply).toContain('no período pedido');
+    expect(out.proposal).toBeNull();
+  });
+
   it('registra despesa com valor brasileiro', async () => {
     const out = await say('Jarvis, registre despesa de R$ 1.250,90 com hospedagem dos sites');
     const [e] = await repo.table('expenses').list();
