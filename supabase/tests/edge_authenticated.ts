@@ -1,5 +1,5 @@
 // Integração exclusivamente com a stack efêmera do CI. Nenhum provedor pago é chamado.
-import { assert, assertEquals } from 'jsr:@std/assert@1.0.13';
+import { ok as assert, deepStrictEqual as assertEquals } from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { signPayload } from '../../src/core/integration/contract.ts';
 
