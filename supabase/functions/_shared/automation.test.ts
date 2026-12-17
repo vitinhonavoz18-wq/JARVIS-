@@ -1,6 +1,6 @@
 // Teste de integração do Automation Engine (Deno): n8n simulado via HTTP real + banco em memória.
 // Rodar: deno test --config supabase/functions/deno.json --allow-net --allow-env supabase/functions/_shared/automation.test.ts
-import { assert, assertEquals, assertMatch } from 'jsr:@std/assert@1.0.13';
+import { ok as assert, deepStrictEqual as assertEquals, match as assertMatch } from 'node:assert/strict';
 
 const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 Deno.env.set('INTEGRATIONS_ENCRYPTION_KEY', key);
