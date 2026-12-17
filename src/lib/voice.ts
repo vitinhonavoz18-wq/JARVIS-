@@ -201,32 +201,37 @@ export function ptVoices(): SpeechSynthesisVoice[] {
 /** Valor de `tts_voice` que escolhe a voz premium do servidor (ElevenLabs). */
 export const PREMIUM_VOICE = 'premium:jarvis';
 let premiumOff = false; // desliga a tentativa premium nesta sessão se o servidor não estiver configurado
-let current: { audio: HTMLAudioElement; ctrl: AbortController; url: string; done: () => void } | null = null;
+let speechController: AbortController | null = null;
 
 export const premiumVoiceAvailable = () => Boolean(supabase) && !premiumOff;
 
 /** Fala com a voz premium quando escolhida (ou automática no Modo Nuvem); cai para a voz do navegador em falhas. */
 export async function speak(text: string, opts: { rate?: number; voice?: string | null; onBoundary?: () => void } = {}): Promise<void> {
   stopSpeaking();
-  const wantsPremium = !opts.voice || opts.voice === PREMIUM_VOICE;
-  if (wantsPremium && premiumVoiceAvailable()) {
-    const ok = await speakPremium(text, opts).catch(() => false);
-    if (ok) return;
+  const controller = new AbortController();
+  speechController = controller;
+  try {
+    const wantsPremium = !opts.voice || opts.voice === PREMIUM_VOICE;
+    if (wantsPremium && premiumVoiceAvailable()) {
+      const ok = await speakPremium(text, opts, controller.signal).catch(() => false);
+      if (ok || controller.signal.aborted) return;
+    }
+    await speakBrowser(text, { ...opts, voice: opts.voice === PREMIUM_VOICE ? null : opts.voice }, controller.signal);
+  } finally {
+    if (speechController === controller) speechController = null;
   }
-  return speakBrowser(text, { ...opts, voice: opts.voice === PREMIUM_VOICE ? null : opts.voice });
 }
 
-async function speakPremium(text: string, opts: { rate?: number; onBoundary?: () => void }): Promise<boolean> {
+async function speakPremium(text: string, opts: { rate?: number; onBoundary?: () => void }, signal: AbortSignal): Promise<boolean> {
   if (!supabase) return false;
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  if (!token) return false;
-  const ctrl = new AbortController();
+  if (!token || signal.aborted) return false;
   const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/tts`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, apikey: String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''), 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: toSpeakable(text), speed: opts.rate ?? 1 }),
-    signal: ctrl.signal,
+    signal,
   });
   if (res.status === 503) premiumOff = true;
   if (!res.ok || !res.body) return false;
@@ -258,22 +263,34 @@ async function speakPremium(text: string, opts: { rate?: number; onBoundary?: ()
   audio.src = url;
   return new Promise<boolean>((resolve) => {
     let tick: ReturnType<typeof setInterval> | undefined;
-    const done = () => {
+    let finished = false;
+    const finish = (played: boolean) => {
+      if (finished) return;
+      finished = true;
+      signal.removeEventListener('abort', abort);
       clearInterval(tick);
+      audio.onplaying = audio.onended = audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
       URL.revokeObjectURL(url);
-      if (current?.audio === audio) current = null;
-      resolve(true);
+      resolve(played);
     };
-    current = { audio, ctrl, url, done };
-    audio.onended = done;
-    audio.onerror = done;
-    audio.onplaying = () => { tick = setInterval(() => opts.onBoundary?.(), 120); };
-    audio.play().catch(() => { clearInterval(tick); URL.revokeObjectURL(url); current = null; ctrl.abort(); resolve(false); });
+    const abort = () => finish(false);
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    audio.onended = () => finish(true);
+    audio.onerror = () => finish(false);
+    audio.onplaying = () => {
+      clearInterval(tick);
+      tick = setInterval(() => opts.onBoundary?.(), 120);
+    };
+    audio.play().catch(() => finish(false));
   });
 }
 
-function speakBrowser(text: string, opts: { rate?: number; voice?: string | null; onBoundary?: () => void }): Promise<void> {
-  if (!voiceSupport.tts()) return Promise.resolve();
+function speakBrowser(text: string, opts: { rate?: number; voice?: string | null; onBoundary?: () => void }, signal: AbortSignal): Promise<void> {
+  if (!voiceSupport.tts() || signal.aborted) return Promise.resolve();
   const u = new SpeechSynthesisUtterance(toSpeakable(text).slice(0, 1200));
   u.lang = 'pt-BR';
   u.rate = opts.rate ?? 1;
@@ -281,23 +298,26 @@ function speakBrowser(text: string, opts: { rate?: number; voice?: string | null
   const v = voices.find((x) => x.name === opts.voice) ?? voices.find((x) => /pt-BR/i.test(x.lang) && /(google|natural|neural|francisca|antonio)/i.test(x.name)) ?? voices[0];
   if (v) u.voice = v;
   return new Promise((resolve) => {
-    u.onend = () => resolve();
-    u.onerror = () => resolve();
+    const complete = () => {
+      signal.removeEventListener('abort', cancel);
+      u.onend = u.onerror = u.onboundary = null;
+      resolve();
+    };
+    const cancel = () => {
+      complete();
+      speechSynthesis.cancel();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    u.onend = complete;
+    u.onerror = complete;
     u.onboundary = () => opts.onBoundary?.();
     speechSynthesis.speak(u);
   });
 }
 
-/** Interrompe qualquer fala (premium ou do navegador) imediatamente. */
+/** Interrompe a fala em reprodução e eventuais downloads em andamento. */
 export function stopSpeaking() {
-  if (current) {
-    const c = current;
-    current = null;
-    c.ctrl.abort();
-    c.audio.pause();
-    c.done();
-  }
-  if (voiceSupport.tts()) speechSynthesis.cancel();
+  speechController?.abort();
 }
 
 /* ------------------------ Palavra de ativação ------------------------ */
