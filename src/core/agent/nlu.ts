@@ -735,6 +735,14 @@ export function parseMoneyText(n: string): number | null {
 function parseBusiness(original: string, n: string, ctx: ParseCtx): ParseResult | null {
   const clean = original.replace(/[.!?]+$/, '');
 
+  // Muse (agente externo)
+  const muse = /^(?:pe[cç]a|pede|pedir|delegue|delega|delegar|mande|manda)\s+(?:para\s+o\s+|pro\s+|ao\s+|o\s+)?muse\s+(?:para\s+|pra\s+|que\s+)?(.{3,})$/iu.exec(clean);
+  if (muse) {
+    const instructions = muse[1].trim();
+    return { kind: 'calls', confirm: true, summary: 'Posso enviar este pedido ao Muse?', items: [instructions], calls: [{ tool: 'delegate_to_muse', input: { title: instructions.slice(0, 160), instructions } }] };
+  }
+  if (/\bmuse\b/.test(n) && /(status|andamento|terminou|concluiu|respondeu|tarefas (do|com o|no) muse)/.test(n)) return { kind: 'calls', calls: [{ tool: 'list_muse_jobs', input: {} }] };
+
   // Criar automação com IA
   if (/(crie|criar|cria|monte|montar)\s+(uma\s+)?automac/.test(n) || (/^(quero|preciso) que\s+(tod[oa]|cada|diariamente|semanalmente)/.test(n) && /(relatorio|resumo|envi|prepar|sincroniz|verifiq)/.test(n))) {
     return { kind: 'special', special: { action: 'create_automation', goal: clean } };
