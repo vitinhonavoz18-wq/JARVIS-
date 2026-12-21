@@ -100,6 +100,12 @@ Deno.test('allowlist: chave válida de outra conta é recusada; sem configuraç�
   eq(c.status, 503);
   eq(c.json.error.code, 'not_configured');
   eq(envFrom(() => undefined).allowedUserId, undefined);
+  // Sem a variável, vale o dono registrado no banco; falha ao consultá-lo nunca libera acesso.
+  closed.db.ownerId = OWNER;
+  eq((await closed.call('GET', '/v1/tasks')).status, 200);
+  eq((await closed.call('GET', '/v1/tasks', { key: closed.keys.other })).status, 403);
+  closed.db.rpcFail.muse_owner_id = { message: 'rede' };
+  eq((await closed.call('GET', '/v1/tasks')).json.error.code, 'dependency_unavailable');
 });
 
 Deno.test('escopos: leitura não escreve e escrita não lê', async () => {
