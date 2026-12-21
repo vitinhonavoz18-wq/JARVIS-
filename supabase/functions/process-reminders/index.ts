@@ -110,6 +110,8 @@ Deno.serve(async (req) => {
   // Jarvis → Muse: detecta fatos novos (tarefa/dívida vencendo, alerta crítico) e envia o webhook assinado.
   const muse = await (async () => {
     const deps: OutboxDeps = { db, now, getWebhookSecret: (u, k) => getSecret(db, u, 'muse_key', k, 'muse_webhook'), send: (url, init) => safeFetch(url, init), log };
+    const expired = await db.rpc('muse_expire_jobs');
+    if (expired.error) log('muse_expire_error', { error: expired.error.message });
     const queued = await scanMuseEvents(deps);
     return { queued, ...(await processMuseOutbox(deps)) };
   })().catch((e) => {

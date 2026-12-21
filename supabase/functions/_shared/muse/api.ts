@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { authenticate, rateLimit, requireScope, type MuseAuth, type MuseEnv, type RateInfo, type Scope } from './auth.ts';
 import { WRITE_ACTIONS } from './actions.ts';
+import { JobStatusBody, jobStatusPlan } from './jobs.ts';
 import * as R from './reads.ts';
 import { automationRunPlan, automationsList, connectedProjects, projectActionPlan, projectCapability, savedKeys, type IntegrationServices } from './integrations.ts';
 import { ApiError, isUuid, must } from './util.ts';
@@ -15,6 +16,8 @@ export interface ApiDeps {
   db: SupabaseClient;
   env: MuseEnv;
   svc: IntegrationServices;
+  /** Dependências essenciais prontas (sem dizer qual falta nem expor valores). */
+  ready?: () => Promise<boolean>;
   now?: () => Date;
   log?: (event: string, data: Record<string, unknown>) => void;
 }
@@ -107,6 +110,13 @@ export const ROUTES: RouteDef[] = [
   readRoute('/v1/debts/{id}', 'Leitura', 'Uma dívida com os pagamentos.', R.debtById, []),
   readRoute('/v1/finance/summary', 'Leitura', 'Resumo financeiro: total devido, vencimentos próximos e despesas do mês — somente de registros reais.', R.financeSummary, [{ name: 'days', description: 'Janela de vencimentos próximos (0–90, padrão 7).' }, { name: 'month', description: 'YYYY-MM das despesas.' }]),
   readRoute('/v1/alerts', 'Leitura', 'Alertas (padrão: não lidos).', R.alerts, [P.limit, { name: 'unread', description: 'false = inclui lidos.' }, { name: 'severity', description: 'info,warning,critical.' }]),
+  readRoute('/v1/jobs', 'Delegação', 'Tarefas que o Franklin delegou ao Muse (padrão: ativas). Consulte aqui se não recebe webhook.', R.jobs, [P.limit, { name: 'status', description: 'queued,running,waiting_approval,succeeded,failed,cancelled,expired.' }]),
+  readRoute('/v1/jobs/{id}', 'Delegação', 'Uma tarefa delegada com o histórico completo.', R.jobById, []),
+  {
+    method: 'POST', path: '/v1/jobs/{id}/status', scope: 'jarvis:write', tag: 'Delegação', body: JobStatusBody, write: true, idempotent: true,
+    summary: 'Informa andamento ou resultado de uma tarefa delegada. Antes de um passo crítico, envie waiting_approval com a pergunta e aguarde o status running.',
+    handle: (c) => runWrite(writeDeps(c), writeReq(c, c.body), (pc) => jobStatusPlan(pc, c.body, c.params.id)),
+  },
   readRoute('/v1/audit', 'Auditoria', 'Ações feitas pelo Muse (origem “muse”), com estado e se é reversível.', R.audit),
   readRoute('/v1/confirmations/{id}', 'Confirmação', 'Estado de uma confirmação pendente.', R.confirmationById, []),
   readRoute('/v1/integrations/keys', 'Chaves salvas', 'Metadados das chaves salvas no Jarvis: serviço, finalidade, escopos, validade, último uso e se está ativa. NUNCA o valor.', savedKeys, []),
@@ -214,7 +224,10 @@ export async function handle(req: Request, deps: ApiDeps): Promise<Response> {
     if ((path === '/openapi.json' || path === '/v1/openapi.json') && req.method === 'GET') {
       return new Response(JSON.stringify(openApi(url.origin + url.pathname.replace(/\/(v1\/)?openapi\.json$/, ''))), { headers: baseHeaders(requestId, null, { 'Cache-Control': 'public, max-age=300' }) });
     }
-    if (path === '/health' && req.method === 'GET') return new Response(JSON.stringify({ ok: true, service: 'jarvis-muse-api' }), { headers: baseHeaders(requestId) });
+    if (path === '/health' && req.method === 'GET') {
+      const ready = deps.ready ? await deps.ready().catch(() => false) : true;
+      return new Response(JSON.stringify({ ok: true, service: 'jarvis-muse-api', ready }), { headers: baseHeaders(requestId) });
+    }
 
     const segs = path.split('/').filter(Boolean);
     let params: Record<string, string> = {};

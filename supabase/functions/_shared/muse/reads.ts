@@ -322,6 +322,21 @@ export async function alerts(c: ReadCtx): Promise<ReadResult> {
   return list(must(await q.order('created_at', { ascending: false }).limit(limit + 1), 'consultar alertas') as Row[], limit);
 }
 
+const JOB_COLS = 'id,title,instructions,origin,status,attempt,progress,message,result,deadline_at,finished_at,created_at,updated_at';
+
+export async function jobs(c: ReadCtx): Promise<ReadResult> {
+  const limit = limitOf(c.query, 20, 50);
+  const st = enumParam(c.query, 'status', ['queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled', 'expired']) ?? ['queued', 'running', 'waiting_approval'];
+  return list(must(await c.db.from('muse_jobs').select(JOB_COLS).eq('user_id', c.userId).in('status', st).order('created_at', { ascending: false }).limit(limit + 1), 'consultar tarefas delegadas') as Row[], limit);
+}
+
+export async function jobById(c: ReadCtx): Promise<ReadResult> {
+  const job = must(await c.db.from('muse_jobs').select(JOB_COLS).eq('id', c.params.id).eq('user_id', c.userId).maybeSingle(), 'consultar tarefa delegada') as Row | null;
+  if (!job) throw new ApiError(404, 'not_found', 'Tarefa delegada não encontrada.');
+  const history = must(await c.db.from('muse_job_events').select('attempt,status,actor,progress,message,created_at').eq('job_id', c.params.id).eq('user_id', c.userId).order('id').limit(200), 'consultar histórico da tarefa');
+  return { data: { ...job, history } };
+}
+
 export async function briefing(c: ReadCtx): Promise<ReadResult> {
   const ctx = await makeToolContext(c.db, c.userId, c.now);
   const date = dateParam(c.query, 'date') ?? undefined;

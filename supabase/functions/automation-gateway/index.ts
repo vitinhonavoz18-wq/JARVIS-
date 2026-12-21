@@ -5,17 +5,23 @@
 import { z } from 'zod';
 import { adminClient, cors, json, requireUser, log, withCors } from '../_shared/http.ts';
 import {
-  createServerServices, ensureEventsSecret, finish, n8nClientFor, projectAction, projectHealth, putSecret, syncWorkflows, testConnection,
+  createServerServices, ensureEventsSecret, finish, encryptionReady, n8nClientFor, projectAction, projectHealth, putSecret, syncWorkflows, testConnection,
 } from '../_shared/automation.ts';
 import { createMuseKey, revokeMuseKey, saveMuseSettings } from '../_shared/muse/keys.ts';
 import { enqueueTestPing, processMuseOutbox } from '../_shared/muse/outbox.ts';
 import { resolveOwner } from '../_shared/muse/auth.ts';
+import { createJob, decideJob } from '../_shared/muse/jobs.ts';
 import { undoAudit } from '../_shared/muse/write.ts';
 import { ApiError } from '../_shared/muse/util.ts';
 import { getSecret } from '../_shared/automation.ts';
 import { safeFetch } from '../_shared/ssrf.ts';
 import { buildWorkflowDraft } from '../../../src/core/integration/workflowBuilder.ts';
 import { normalizeBaseUrl } from '../../../src/core/integration/n8n.ts';
+
+type Db = ReturnType<typeof adminClient>;
+const sendOutbox = (db: Db, now: Date) => processMuseOutbox({ db, now, getWebhookSecret: (u, k) => getSecret(db, u, 'muse_key', k, 'muse_webhook'), send: (url, init) => safeFetch(url, init) });
+/** Envio imediato; se falhar, a fila já gravada é retomada pelo agendador a cada minuto. */
+const deliver = (db: Db, now: Date) => sendOutbox(db, now).catch((e) => log('muse_outbox_error', { error: e instanceof Error ? e.message : 'erro' }));
 
 const A = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save_connection'), id: z.string().uuid().optional(), name: z.string().min(1).max(80), base_url: z.string().url(), environment: z.enum(['production', 'development']), api_key: z.string().min(10).max(500).optional(), authorized_projects: z.array(z.string().max(100)).max(50).optional() }),
@@ -35,6 +41,9 @@ const A = z.discriminatedUnion('action', [
   z.object({ action: z.literal('muse_key_revoke'), id: z.string().uuid() }),
   z.object({ action: z.literal('muse_settings_save'), webhook_url: z.string().max(500).nullable().optional(), webhook_enabled: z.boolean().optional(), confirm_mode: z.enum(['app', 'relay']).optional(), notify_task_hours: z.number().int().min(1).max(168).optional(), notify_debt_days: z.number().int().min(0).max(60).optional() }),
   z.object({ action: z.literal('muse_webhook_test') }),
+  z.object({ action: z.literal('muse_status') }),
+  z.object({ action: z.literal('muse_job_create'), id: z.string().uuid(), title: z.string().trim().min(1).max(160), instructions: z.string().trim().min(1).max(4000), deadline_hours: z.number().int().min(1).max(168).default(24), origin: z.enum(['app', 'assistant']).default('app') }),
+  z.object({ action: z.literal('muse_job_decide'), id: z.string().uuid(), decision: z.enum(['approve', 'cancel', 'retry']), expected_updated_at: z.string().max(40) }),
   z.object({ action: z.literal('muse_undo'), audit_id: z.string().uuid() }),
   z.object({ action: z.literal('project_action'), project_id: z.string().uuid(), capability: z.string().max(80), input: z.record(z.string(), z.unknown()).default({}), confirmed: z.boolean().default(false) }),
 ]);
@@ -133,9 +142,23 @@ Deno.serve(withCors(async (req) => {
       case 'muse_webhook_test': {
         const now = new Date();
         const id = await enqueueTestPing(db, uid, now);
-        await processMuseOutbox({ db, now, getWebhookSecret: (u, k) => getSecret(db, u, 'muse_key', k, 'muse_webhook'), send: (url, init) => safeFetch(url, init) });
+        await sendOutbox(db, now);
         const { data } = await db.from('muse_outbox').select('status,attempts,last_error,last_http_status').eq('id', id).eq('user_id', uid).single();
         return json({ delivery: data });
+      }
+      case 'muse_status':
+        return json({ encryption_ready: await encryptionReady(), cors_restricted: Boolean(Deno.env.get('ALLOWED_ORIGIN')) });
+      case 'muse_job_create': {
+        const now = new Date();
+        const job = await createJob(db, uid, b, now);
+        await deliver(db, now);
+        return json({ job });
+      }
+      case 'muse_job_decide': {
+        const now = new Date();
+        const job = await decideJob(db, uid, b.id, b.decision, b.expected_updated_at, now);
+        await deliver(db, now);
+        return json({ job });
       }
       case 'muse_undo': {
         const r = await undoAudit(db, uid, b.audit_id, new Date());

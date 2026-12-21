@@ -9,9 +9,9 @@
  * Contrato completo: GET /openapi.json  •  Guia: docs/INTEGRACAO-MUSE.md
  */
 import { adminClient, log } from '../_shared/http.ts';
-import { createServerServices, projectAction } from '../_shared/automation.ts';
+import { createServerServices, encryptionReady, projectAction } from '../_shared/automation.ts';
 import { handle, type ApiDeps } from '../_shared/muse/api.ts';
-import { envFrom } from '../_shared/muse/auth.ts';
+import { envFrom, resolveOwner } from '../_shared/muse/auth.ts';
 
 const svc: ApiDeps['svc'] = {
   projectAction: (db, userId, projectId, capability, input, confirmed) => projectAction(db, userId, projectId, capability, input, confirmed),
@@ -24,4 +24,13 @@ const svc: ApiDeps['svc'] = {
 const env = envFrom((k) => Deno.env.get(k));
 const db = adminClient();
 
-Deno.serve((req) => handle(req, { db, env, svc, log }));
+// Rota pública: o resultado fica em cache para não virar carga no banco.
+let health: { at: number; value: Promise<boolean> } | null = null;
+const ready = () => {
+  if (!health || Date.now() - health.at > 30_000) {
+    health = { at: Date.now(), value: Promise.all([encryptionReady(), resolveOwner(db, env.allowedUserId ?? undefined)]).then(([enc, owner]) => enc && Boolean(owner)) };
+  }
+  return health.value;
+};
+
+Deno.serve((req) => handle(req, { db, env, svc, log, ready }));

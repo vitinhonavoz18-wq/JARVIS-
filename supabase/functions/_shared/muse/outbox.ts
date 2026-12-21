@@ -78,7 +78,7 @@ export async function scanMuseEvents(deps: OutboxDeps): Promise<number> {
   let queued = 0;
   for (const s of (sets ?? []) as Row[]) {
     const userId = s.user_id as string;
-    const today = await db.from('muse_outbox').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', `${now.toISOString().slice(0, 10)}T00:00:00Z`).neq('event_type', 'test.ping');
+    const today = await db.from('muse_outbox').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('created_at', `${now.toISOString().slice(0, 10)}T00:00:00Z`).in('event_type', ['task.due', 'debt.due', 'alert.critical']);
     if (today.error) throw new Error('falha ao contar eventos do dia');
     let room = Math.min(PER_SCAN_CAP, PER_DAY_CAP - (today.count ?? 0));
     if (room <= 0) {
