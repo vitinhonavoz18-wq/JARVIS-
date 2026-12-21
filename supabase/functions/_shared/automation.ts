@@ -13,10 +13,15 @@ import type { ActionResult, Capability, ConnectorHealth } from '../../../src/cor
 import type { IntegrationServices, RunRequest } from '../../../src/core/integration/services.ts';
 import type { Automation, AutomationRun } from '../../../src/core/types.ts';
 import { log } from './http.ts';
+import { UnsafeUrlError, safeFetch } from './ssrf.ts';
+
+/** Toda chamada de saída para URLs do usuário passa por aqui (bloqueio de SSRF). Os testes trocam por fetch comum. */
+export const outbound = { fetch: (url: string, init?: RequestInit): Promise<Response> => safeFetch(url, init) };
+const viaOutbound = (url: string, init?: RequestInit) => outbound.fetch(url, init);
 
 const MAX_ATTEMPTS = 5;
-type Owner = 'automation_connection' | 'automation' | 'connected_project';
-type SecretName = 'api_key' | 'events_secret' | 'webhook_auth' | 'project_token';
+type Owner = 'automation_connection' | 'automation' | 'connected_project' | 'muse_key';
+type SecretName = 'api_key' | 'events_secret' | 'webhook_auth' | 'project_token' | 'muse_webhook';
 
 let keyPromise: Promise<CryptoKey> | null = null;
 function masterKey() {
@@ -26,7 +31,7 @@ function masterKey() {
 }
 
 export async function putSecret(db: SupabaseClient, userId: string, ownerType: Owner, ownerId: string, name: SecretName, value: string) {
-  const table = { automation_connection: 'automation_connections', automation: 'automations', connected_project: 'connected_projects' }[ownerType];
+  const table = { automation_connection: 'automation_connections', automation: 'automations', connected_project: 'connected_projects', muse_key: 'api_tokens' }[ownerType];
   const owner = await db.from(table).select('id').eq('id', ownerId).eq('user_id', userId).maybeSingle();
   if (owner.error || !owner.data) throw new Error('Integração não encontrada para este usuário.');
   const value_enc = await encryptSecret(await masterKey(), value, `${ownerType}:${ownerId}:${name}`);
@@ -52,7 +57,7 @@ export async function n8nClientFor(db: SupabaseClient, userId: string, connectio
   if (!conn) throw new Error('Conexão n8n não encontrada.');
   const key = await getSecret(db, userId, 'automation_connection', connectionId, 'api_key');
   if (!key) throw new Error('Chave da API do n8n não cadastrada para esta conexão.');
-  return new N8nClient(conn.base_url, key);
+  return new N8nClient(conn.base_url, key, viaOutbound);
 }
 
 export async function testConnection(db: SupabaseClient, userId: string, connectionId: string) {
@@ -117,8 +122,9 @@ export async function dispatchRun(db: SupabaseClient, run: AutomationRun): Promi
   }
   let res: Response;
   try {
-    res = await fetch(auto.webhook_url, { method: 'POST', headers, body, signal: AbortSignal.timeout(auto.mode === 'sync' ? 60_000 : 20_000) });
+    res = await outbound.fetch(auto.webhook_url, { method: 'POST', headers, body, signal: AbortSignal.timeout(auto.mode === 'sync' ? 60_000 : 20_000) });
   } catch (e) {
+    if (e instanceof UnsafeUrlError) return finish(db, run, 'failed', { error: `Webhook bloqueado por segurança. ${e.message}` });
     return retryOrFail(db, run, `n8n inacessível: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!res.ok) await res.body?.cancel().catch(() => {}); // libera a conexão
@@ -183,7 +189,7 @@ export async function projectHealth(db: SupabaseClient, userId: string, projectI
     const token = await getSecret(db, userId, 'connected_project', projectId, 'project_token');
     if (!token) health = { status: 'unauthorized', detail: 'Token do projeto não cadastrado.', checkedAt: new Date().toISOString() };
     else {
-      const c = new HttpConnector(p.id, p.name, p.base_url, token);
+      const c = new HttpConnector(p.id, p.name, p.base_url, token, viaOutbound);
       health = await c.healthCheck();
       if (health.status === 'healthy' || health.status === 'degraded') caps = await c.listCapabilities().catch(() => caps);
     }
@@ -203,7 +209,7 @@ export async function projectAction(db: SupabaseClient, userId: string, projectI
   if (p.connector_type === 'http' && p.base_url) {
     const token = await getSecret(db, userId, 'connected_project', projectId, 'project_token');
     if (!token) return { ok: false, error: 'Token do projeto não cadastrado.', source: p.name, fetchedAt };
-    const c = new HttpConnector(p.id, p.name, p.base_url, token);
+    const c = new HttpConnector(p.id, p.name, p.base_url, token, viaOutbound);
     result = await c.executeAction(capability, input, { userId, scopes: p.scopes, confirmed, correlationId: crypto.randomUUID() });
   } else if (p.connector_type === 'n8n') {
     const { data: auto } = await db.from('automations').select('*').eq('user_id', userId).eq('project_id', projectId).eq('category', capability).eq('enabled', true).eq('mode', 'sync').maybeSingle<Automation>();

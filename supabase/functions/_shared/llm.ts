@@ -6,6 +6,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { HARD, capped } from './limits.ts';
 
 export type ProviderId = 'openai' | 'anthropic';
 const HAS = { openai: Boolean(Deno.env.get('OPENAI_API_KEY')), anthropic: Boolean(Deno.env.get('ANTHROPIC_API_KEY')) };
@@ -281,18 +282,19 @@ export async function logCall(db: SupabaseClient, userId: string, s: Settings, o
   if (o.status !== 'error') await db.rpc('increment_ai_usage', { p_user: userId, p_input: o.inputTokens ?? 0, p_output: o.outputTokens ?? 0 });
 }
 
-/** Limites: requisições por dia e orçamento mensal (custo estimado). */
+/** Limites: requisições e tokens por dia e orçamento mensal — sempre limitados pelos tetos rígidos (limits.ts). */
 export async function checkLimits(db: SupabaseClient, userId: string, s: Settings): Promise<string | null> {
   const today = new Date().toISOString().slice(0, 10);
-  const { data: usage, error } = await db.from('ai_usage').select('requests').eq('user_id', userId).eq('day', today).maybeSingle();
+  const { data: usage, error } = await db.from('ai_usage').select('requests,input_tokens,output_tokens').eq('user_id', userId).eq('day', today).maybeSingle();
   if (error) throw new Error('Não foi possível verificar o consumo de IA.');
-  if ((usage?.requests ?? 0) >= s.daily_request_limit) return 'Limite diário de uso da IA atingido (ajuste no AI Engine).';
-  if (s.monthly_budget_usd != null) {
-    const start = `${today.slice(0, 7)}-01T00:00:00Z`;
-    const { data, error: costError } = await db.from('ai_calls').select('est_cost_usd').eq('user_id', userId).gte('created_at', start);
-    if (costError) throw new Error('Não foi possível verificar o orçamento de IA.');
-    const spent = (data ?? []).reduce((a: number, r: { est_cost_usd: number | null }) => a + Number(r.est_cost_usd ?? 0), 0);
-    if (spent >= s.monthly_budget_usd) return `Orçamento mensal de IA atingido (US$ ${spent.toFixed(2)} de US$ ${s.monthly_budget_usd}).`;
-  }
+  if ((usage?.requests ?? 0) >= capped(s.daily_request_limit, HARD.aiDailyRequests)) return 'Limite diário de uso da IA atingido (ajuste no AI Engine).';
+  if (Number(usage?.input_tokens ?? 0) + Number(usage?.output_tokens ?? 0) >= HARD.aiDailyTokens) return 'Teto diário de tokens de IA atingido (proteção de custo do servidor).';
+  // Sem orçamento configurado vale o teto rígido: “sem limite” não existe.
+  const budget = capped(s.monthly_budget_usd, HARD.aiMonthlyUsd);
+  const start = `${today.slice(0, 7)}-01T00:00:00Z`;
+  const { data, error: costError } = await db.from('ai_calls').select('est_cost_usd').eq('user_id', userId).gte('created_at', start);
+  if (costError) throw new Error('Não foi possível verificar o orçamento de IA.');
+  const spent = (data ?? []).reduce((a: number, r: { est_cost_usd: number | null }) => a + Number(r.est_cost_usd ?? 0), 0);
+  if (spent >= budget) return `Orçamento mensal de IA atingido (US$ ${spent.toFixed(2)} de US$ ${budget}).`;
   return null;
 }

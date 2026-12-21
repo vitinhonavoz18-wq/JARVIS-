@@ -4,10 +4,10 @@
  * - Usuário autenticado, entrada validada, limites diário e mensal, registro de consumo e custo.
  * - O app executa as ferramentas com as permissões (RLS) do próprio usuário.
  */
-import { cors, json, requireUser, adminClient, log } from '../_shared/http.ts';
+import { cors, json, requireUser, adminClient, log, withCors } from '../_shared/http.ts';
 import { Body, PROVIDER, availableProviders, callWithFallback, checkLimits, ConfigError, isRateLimit, listModels, loadSettings, logCall, resolveModel } from '../_shared/llm.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withCors(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
   const user = await requireUser(req);
@@ -46,4 +46,4 @@ Deno.serve(async (req) => {
     if (e instanceof ConfigError) return json({ error: e.message }, 400);
     return json({ error: isRateLimit(e) ? 'O provedor de IA está sobrecarregado. Tente em instantes.' : 'O provedor de IA está indisponível no momento.' }, isRateLimit(e) ? 429 : 503);
   }
-});
+}));

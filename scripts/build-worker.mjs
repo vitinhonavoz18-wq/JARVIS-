@@ -36,6 +36,24 @@ const SECURITY = {
   'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  // CSP: só código do próprio domínio; conexões apenas ao próprio domínio e ao Supabase (HTTP e Realtime).
+  // 'unsafe-inline' em estilos é necessário porque o React aplica style="" em elementos; scripts NÃO têm unsafe-inline/eval.
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' blob: data:",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
+  ].join('; '),
 };
 export default {
   async fetch(request) {

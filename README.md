@@ -95,3 +95,4 @@ múltiplas criações pedem confirmação; chaves de API nunca vão para o aplic
 - [Dependências externas pendentes](docs/DEPENDENCIAS-EXTERNAS.md)
 - [Automation Engine (n8n)](docs/AUTOMATION-ENGINE.md)
 - [Jarvis Connector Protocol](docs/CONNECTOR-PROTOCOL.md)
+- [Integração Jarvis ↔ Muse](docs/INTEGRACAO-MUSE.md) · [contrato OpenAPI](docs/muse-openapi.json)

@@ -1,12 +1,39 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
-const ALLOWED_ORIGIN = Deno.env.get('ALLOWED_ORIGIN') ?? '*';
+/**
+ * CORS restrito. ALLOWED_ORIGIN aceita UMA origem (https://seu-dominio) ou várias separadas por vírgula.
+ * Só a origem exata do app recebe permissão; qualquer outra não recebe cabeçalho CORS e o navegador bloqueia.
+ * Sem ALLOWED_ORIGIN o servidor mantém o comportamento antigo ('*') e registra um aviso — configure a secret
+ * (ver docs/INTEGRACAO-MUSE.md) para fechar. As rotas servidor-a-servidor (Muse, Siri, n8n, cron) não usam CORS.
+ */
+export function parseAllowedOrigins(value: string | undefined): string[] | '*' {
+  const list = (value ?? '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
+  if (!list.length || list.includes('*')) return '*';
+  return list;
+}
+const ORIGINS = parseAllowedOrigins(Deno.env.get('ALLOWED_ORIGIN'));
+if (ORIGINS === '*') console.warn(JSON.stringify({ event: 'cors_open', hint: 'defina ALLOWED_ORIGIN com o domínio do app' }));
 
-export const cors = {
-  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+export function corsFor(origin: string | null): Record<string, string> {
+  const base = { 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' };
+  if (ORIGINS === '*') return { ...base, 'Access-Control-Allow-Origin': '*' };
+  if (origin && ORIGINS.includes(origin.replace(/\/$/, ''))) return { ...base, 'Access-Control-Allow-Origin': origin };
+  return base; // origem não autorizada: sem Access-Control-Allow-Origin
+}
+
+/** Cabeçalhos CORS padrão (uma origem configurada, ou '*' se não configurada). */
+export const cors: Record<string, string> = ORIGINS === '*' ? corsFor(null) : { ...corsFor(null), 'Access-Control-Allow-Origin': ORIGINS[0] };
+
+/** Aplica o CORS correto à resposta conforme a origem de CADA requisição (várias origens permitidas). */
+export function withCors(handler: (req: Request) => Promise<Response> | Response) {
+  return async (req: Request): Promise<Response> => {
+    const res = await handler(req);
+    const headers = new Headers(res.headers);
+    for (const k of ['Access-Control-Allow-Origin', 'Access-Control-Allow-Headers', 'Access-Control-Allow-Methods', 'Vary']) headers.delete(k);
+    for (const [k, v] of Object.entries(corsFor(req.headers.get('origin')))) headers.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  };
+}
 
 export function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });

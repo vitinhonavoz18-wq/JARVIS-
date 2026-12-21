@@ -12,6 +12,7 @@ import { proactivitySettings, saveProactivity, type Proactivity } from '@/lib/pr
 import { clearLocalData } from '@/lib/localStore.ts';
 import { Button, Card, Field, Input, PageHeader, Select, Switch, Badge } from '@/components/ui/index.tsx';
 import { ShortcutSettings } from '@/components/ShortcutSettings.tsx';
+import { MuseSettings } from '@/components/MuseSettings.tsx';
 import { GraphicsSettings } from '@/components/GraphicsSettings.tsx';
 
 const TZS = ['America/Bahia', 'America/Sao_Paulo', 'America/Recife', 'America/Fortaleza', 'America/Belem', 'America/Manaus', 'America/Cuiaba', 'America/Porto_Velho', 'America/Rio_Branco', 'America/Noronha', 'Europe/Lisbon', 'America/New_York', 'UTC'];
@@ -171,6 +172,8 @@ export default function Settings() {
         </Section>
 
         <ShortcutSettings />
+
+        <MuseSettings />
 
         <Section icon={<Plug className="h-5 w-5" />} title="Integrações">
           <Row label="Google Calendar" hint="Requer credenciais OAuth do Google (ainda não configuradas). O calendário próprio funciona sem ela."><Badge tone="warn">não configurado</Badge></Row>

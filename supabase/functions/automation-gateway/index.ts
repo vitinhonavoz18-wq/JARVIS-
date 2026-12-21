@@ -3,10 +3,16 @@
  * Nenhuma ação executa comandos arbitrários: só endpoints e automações registrados.
  */
 import { z } from 'zod';
-import { adminClient, cors, json, requireUser, log } from '../_shared/http.ts';
+import { adminClient, cors, json, requireUser, log, withCors } from '../_shared/http.ts';
 import {
   createServerServices, ensureEventsSecret, finish, n8nClientFor, projectAction, projectHealth, putSecret, syncWorkflows, testConnection,
 } from '../_shared/automation.ts';
+import { createMuseKey, revokeMuseKey, saveMuseSettings } from '../_shared/muse/keys.ts';
+import { enqueueTestPing, processMuseOutbox } from '../_shared/muse/outbox.ts';
+import { undoAudit } from '../_shared/muse/write.ts';
+import { ApiError } from '../_shared/muse/util.ts';
+import { getSecret } from '../_shared/automation.ts';
+import { safeFetch } from '../_shared/ssrf.ts';
 import { buildWorkflowDraft } from '../../../src/core/integration/workflowBuilder.ts';
 import { normalizeBaseUrl } from '../../../src/core/integration/n8n.ts';
 
@@ -23,10 +29,16 @@ const A = z.discriminatedUnion('action', [
   z.object({ action: z.literal('activate_workflow'), connection_id: z.string().uuid(), n8n_id: z.string().max(100), confirm: z.literal(true) }),
   z.object({ action: z.literal('set_project_token'), project_id: z.string().uuid(), token: z.string().min(8).max(500) }),
   z.object({ action: z.literal('project_health'), project_id: z.string().uuid() }),
+  // Integração com o Muse (somente o usuário autorizado em MUSE_ALLOWED_USER_ID).
+  z.object({ action: z.literal('muse_key_create'), name: z.string().min(1).max(60), scopes: z.array(z.enum(['jarvis:read', 'jarvis:write'])).min(1), days: z.number().int().min(1).max(365) }),
+  z.object({ action: z.literal('muse_key_revoke'), id: z.string().uuid() }),
+  z.object({ action: z.literal('muse_settings_save'), webhook_url: z.string().max(500).nullable().optional(), webhook_enabled: z.boolean().optional(), confirm_mode: z.enum(['app', 'relay']).optional(), notify_task_hours: z.number().int().min(1).max(168).optional(), notify_debt_days: z.number().int().min(0).max(60).optional() }),
+  z.object({ action: z.literal('muse_webhook_test') }),
+  z.object({ action: z.literal('muse_undo'), audit_id: z.string().uuid() }),
   z.object({ action: z.literal('project_action'), project_id: z.string().uuid(), capability: z.string().max(80), input: z.record(z.string(), z.unknown()).default({}), confirmed: z.boolean().default(false) }),
 ]);
 
-Deno.serve(async (req) => {
+Deno.serve(withCors(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
   const user = await requireUser(req);
@@ -37,6 +49,11 @@ Deno.serve(async (req) => {
   const uid = user.id;
   const b = parsed.data;
   try {
+    if (b.action.startsWith('muse_')) {
+      const allowed = Deno.env.get('MUSE_ALLOWED_USER_ID')?.trim().toLowerCase();
+      if (!allowed) return json({ error: 'Integração com o Muse desativada: MUSE_ALLOWED_USER_ID não está configurado no servidor.' }, 503);
+      if (uid.toLowerCase() !== allowed) return json({ error: 'Esta conta não está autorizada a usar a integração com o Muse.' }, 403);
+    }
     switch (b.action) {
       case 'save_connection': {
         const base = normalizeBaseUrl(b.base_url);
@@ -103,11 +120,32 @@ Deno.serve(async (req) => {
       }
       case 'project_health':
         return json(await projectHealth(db, uid, b.project_id));
+      case 'muse_key_create':
+        return json(await createMuseKey(db, { put: (u, k, secret) => putSecret(db, u, 'muse_key', k, 'muse_webhook', secret) }, uid, { name: b.name, scopes: b.scopes, days: b.days }, new Date()));
+      case 'muse_key_revoke':
+        await revokeMuseKey(db, uid, b.id, new Date());
+        return json({ ok: true });
+      case 'muse_settings_save': {
+        const { action: _a, ...rest } = b;
+        return json({ settings: await saveMuseSettings(db, uid, rest) });
+      }
+      case 'muse_webhook_test': {
+        const now = new Date();
+        const id = await enqueueTestPing(db, uid, now);
+        await processMuseOutbox({ db, now, getWebhookSecret: (u, k) => getSecret(db, u, 'muse_key', k, 'muse_webhook'), send: (url, init) => safeFetch(url, init) });
+        const { data } = await db.from('muse_outbox').select('status,attempts,last_error,last_http_status').eq('id', id).eq('user_id', uid).single();
+        return json({ delivery: data });
+      }
+      case 'muse_undo': {
+        const r = await undoAudit(db, uid, b.audit_id, new Date());
+        return json({ ok: true, undone: r.summary });
+      }
       case 'project_action':
         return json(await projectAction(db, uid, b.project_id, b.capability, b.input, b.confirmed));
     }
   } catch (e) {
+    if (e instanceof ApiError) return json({ error: e.message, code: e.code }, e.status);
     log('automation_gateway_error', { user: uid, action: b.action, error: e instanceof Error ? e.message.slice(0, 200) : 'erro' });
     return json({ error: e instanceof Error ? e.message : 'Erro inesperado.' }, 500);
   }
-});
+}));

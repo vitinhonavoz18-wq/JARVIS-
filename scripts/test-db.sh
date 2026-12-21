@@ -20,8 +20,15 @@ done
 echo "Migration aplicada."
 "${PSQL[@]}" -f "$ROOT/supabase/tests/rls_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/rls_v2_test.sql"
-# A reversão da 2.0 remove só o que ela criou e pode ser reaplicada.
+"${PSQL[@]}" -f "$ROOT/supabase/tests/muse_test.sql"
+# A reversão da integração com o Muse e a da 2.0 removem só o que criaram e podem ser reaplicadas.
+"${PSQL[@]}" -f "$ROOT/supabase/rollback/20261221000005_down.sql"
+"${PSQL[@]}" -c "do \$\$ begin assert to_regclass('public.muse_audit') is null; assert to_regclass('public.debts') is null; assert to_regclass('public.api_tokens') is not null; assert to_regclass('public.automations') is not null; end \$\$;"
+echo "REVERSÃO DA INTEGRAÇÃO COM O MUSE OK"
 "${PSQL[@]}" -f "$ROOT/supabase/rollback/20261120000004_down.sql"
 "${PSQL[@]}" -c "do \$\$ begin assert to_regclass('public.automations') is null; assert to_regclass('public.tasks') is not null; end \$\$;"
 "${PSQL[@]}" -f "$ROOT/supabase/migrations/20261120000004_intelligence_core.sql"
-echo "REVERSÃO E REAPLICAÇÃO DA 2.0 OK"
+"${PSQL[@]}" -f "$ROOT/supabase/migrations/20261221000005_muse_integration.sql"
+# Com contas já existentes (como em produção) a migration nasce com o cadastro FECHADO.
+"${PSQL[@]}" -c "do \$\$ begin assert (select locked from public.owner_lock), 'cadastro deveria nascer fechado com usuários existentes'; end \$\$;"
+echo "REVERSÃO E REAPLICAÇÃO DA 2.0 E DA INTEGRAÇÃO COM O MUSE OK"
