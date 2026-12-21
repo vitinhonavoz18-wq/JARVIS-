@@ -27,7 +27,7 @@ export default function Login() {
         if (error) throw error;
         setMsg({ ok: true, text: 'Conta criada. Verifique seu e-mail para confirmar o cadastro.' });
       } else {
-        const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } });
+        const { error } = await supabase!.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin, shouldCreateUser: false } });
         if (error) throw error;
         setMsg({ ok: true, text: 'Enviamos um link de acesso para o seu e-mail.' });
       }
@@ -48,7 +48,7 @@ export default function Login() {
           <p className="label-tech mt-1">FV · Personal Intelligence OS</p>
         </div>
         <Card className="p-6">
-          <Segmented className="mb-5 w-full justify-center" value={mode} onChange={(m) => { setMode(m); setMsg(null); }} options={[{ value: 'login', label: 'Entrar' }, { value: 'signup', label: 'Criar conta' }, { value: 'magic', label: 'Link por e-mail' }]} />
+          <Segmented className="mb-5 w-full justify-center" value={mode} onChange={(m) => { setMode(m); setMsg(null); }} options={[{ value: 'login', label: 'Entrar' }, { value: 'magic', label: 'Link por e-mail' }]} />
           <form onSubmit={submit} className="space-y-4">
             {mode === 'signup' && <Field label="Como devo te chamar?"><Input value={name} onChange={(e) => setName(e.target.value)} required autoComplete="name" /></Field>}
             <Field label="E-mail"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></Field>

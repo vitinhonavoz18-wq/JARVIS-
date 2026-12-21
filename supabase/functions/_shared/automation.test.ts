@@ -6,7 +6,9 @@ const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32
 Deno.env.set('INTEGRATIONS_ENCRYPTION_KEY', key);
 Deno.env.set('SUPABASE_URL', 'https://jarvis.test');
 
-const { createRun, dispatchRun, putSecret, ensureEventsSecret, getSecret, processQueue } = await import('./automation.ts');
+const { createRun, dispatchRun, putSecret, ensureEventsSecret, getSecret, processQueue, outbound } = await import('./automation.ts');
+// O n8n simulado escuta em 127.0.0.1; em produção o bloqueio de SSRF (ssrf.ts) recusaria esse endereço.
+outbound.fetch = (url, init) => fetch(url, init);
 const { handleEvent } = await import('./events.ts');
 const { verifySignature } = await import('../../../src/core/integration/contract.ts');
 

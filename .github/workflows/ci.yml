@@ -21,7 +21,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.9.6
-      - name: Validar as seis Edge Functions
+      - name: Validar as Edge Functions
         working-directory: supabase/functions
         run: |
           deno check --frozen */index.ts

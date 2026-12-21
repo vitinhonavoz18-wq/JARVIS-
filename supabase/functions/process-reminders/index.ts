@@ -7,7 +7,9 @@
 import webpush from 'web-push';
 import { SignJWT, importPKCS8 } from 'jose';
 import { adminClient, json, log } from '../_shared/http.ts';
-import { processQueue } from '../_shared/automation.ts';
+import { getSecret, processQueue } from '../_shared/automation.ts';
+import { processMuseOutbox, scanMuseEvents, type OutboxDeps } from '../_shared/muse/outbox.ts';
+import { safeFetch } from '../_shared/ssrf.ts';
 
 const CRON_SECRET = Deno.env.get('CRON_SECRET');
 const VAPID_PUBLIC = Deno.env.get('VAPID_PUBLIC_KEY');
@@ -101,13 +103,23 @@ Deno.serve(async (req) => {
     log('automation_queue_error', { error: String(e) });
     return { dispatched: 0, expired: 0 };
   });
+  // Jarvis → Muse: detecta fatos novos (tarefa/dívida vencendo, alerta crítico) e envia o webhook assinado.
+  const muse = await (async () => {
+    const deps: OutboxDeps = { db, now, getWebhookSecret: (u, k) => getSecret(db, u, 'muse_key', k, 'muse_webhook'), send: (url, init) => safeFetch(url, init), log };
+    const queued = await scanMuseEvents(deps);
+    return { queued, ...(await processMuseOutbox(deps)) };
+  })().catch((e) => {
+    log('muse_outbox_error', { error: e instanceof Error ? e.message : String(e) });
+    return { error: true };
+  });
+  await db.rpc('muse_purge').then(() => {}, () => {});
   const { data: claimed, error } = await db.rpc('claim_due_reminders', { p_limit: 200 });
   if (error) {
     log('reminders_claim_error', { error: error.message });
     return json({ error: 'falha ao reivindicar' }, 500);
   }
   const reminders = (claimed ?? []) as Reminder[];
-  if (!reminders.length) return json({ processed: 0, automations });
+  if (!reminders.length) return json({ processed: 0, automations, muse });
 
   const users = [...new Set(reminders.map((r) => r.user_id))];
   const [{ data: prefs }, { data: devices }] = await Promise.all([
@@ -161,5 +173,5 @@ Deno.serve(async (req) => {
     }
   }
   log('reminders_processed', { total: reminders.length, ...stats });
-  return json({ processed: reminders.length, ...stats, automations });
+  return json({ processed: reminders.length, ...stats, automations, muse });
 });

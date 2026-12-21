@@ -37,7 +37,7 @@ export function ShortcutSettings() {
 
   const load = useCallback(async () => {
     if (!supabase) return;
-    const { data } = await supabase.from('api_tokens').select('id,name,token_prefix,last_used_at,created_at,revoked_at').is('revoked_at', null).order('created_at', { ascending: false });
+    const { data } = await supabase.from('api_tokens').select('id,name,token_prefix,last_used_at,created_at,revoked_at').eq('kind', 'shortcut').is('revoked_at', null).order('created_at', { ascending: false });
     setTokens(data ?? []);
   }, []);
   useEffect(() => {

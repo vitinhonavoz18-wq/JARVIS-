@@ -24,3 +24,8 @@ verify_jwt = false
 
 [functions.tts]
 verify_jwt = true
+
+# API de integração com o Muse: autenticação própria (chave jmu_… com escopos), não usa o JWT do app.
+# Acesso restrito ao usuário em MUSE_ALLOWED_USER_ID; se a secret não existir, tudo é recusado.
+[functions.muse-api]
+verify_jwt = false
