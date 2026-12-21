@@ -30,6 +30,17 @@ function masterKey() {
   return (keyPromise ??= importMasterKey(k));
 }
 
+/** A chave de criptografia existe, tem o formato certo e cifra/decifra. Nunca expõe o valor nem o motivo exato. */
+export async function encryptionReady(): Promise<boolean> {
+  try {
+    const probe = randomSecret(16);
+    const key = await masterKey();
+    return (await decryptSecret(key, await encryptSecret(key, probe, 'self-test'), 'self-test')) === probe;
+  } catch {
+    return false;
+  }
+}
+
 export async function putSecret(db: SupabaseClient, userId: string, ownerType: Owner, ownerId: string, name: SecretName, value: string) {
   const table = { automation_connection: 'automation_connections', automation: 'automations', connected_project: 'connected_projects', muse_key: 'api_tokens' }[ownerType];
   const owner = await db.from(table).select('id').eq('id', ownerId).eq('user_id', userId).maybeSingle();

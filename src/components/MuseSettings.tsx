@@ -4,6 +4,7 @@ import { useApp } from '@/lib/app.tsx';
 import { useJarvis } from '@/lib/jarvis.tsx';
 import { supabase } from '@/lib/supabase.ts';
 import { gateway } from '@/lib/integrationServices.ts';
+import { MuseJobs } from '@/components/MuseJobs.tsx';
 import { Badge, Button, Card, Field, Input, Select, Switch } from '@/components/ui/index.tsx';
 
 interface KeyRow { id: string; name: string; token_prefix: string; scopes: string[]; expires_at: string | null; last_used_at: string | null; created_at: string; revoked_at: string | null }
@@ -30,6 +31,8 @@ export function MuseSettings() {
   const [created, setCreated] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [server, setServer] = useState<{ encryption_ready: boolean; cors_restricted: boolean } | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!supabase) return;
@@ -56,6 +59,11 @@ export function MuseSettings() {
     const t = setInterval(() => void load(), 20_000); // aprovações pendentes aparecem sozinhas
     return () => clearInterval(t);
   }, [load]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    gateway<{ encryption_ready: boolean; cors_restricted: boolean }>({ action: 'muse_status' }).then(setServer, (e: unknown) => setServerError(e instanceof Error ? e.message : String(e)));
+  }, []);
 
   if (app.mode === 'local' || !supabase) {
     return (
@@ -123,6 +131,10 @@ export function MuseSettings() {
       <p className="text-sm text-muted">O Muse consulta e alimenta o Jarvis por uma chave própria, só sua. A chave aparece <b>uma única vez</b>: cole-a direto no cofre seguro do Muse — nunca em chat, arquivo ou print. As chaves de outros serviços guardadas aqui <b>nunca</b> são entregues ao Muse; só o Jarvis as usa, por dentro.</p>
       {loadError && <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">Não foi possível carregar os dados do Muse: {loadError}. Os dados abaixo podem estar incompletos.</p>}
 
+      {serverError && <p role="alert" className="text-sm text-danger">Não foi possível verificar o servidor: {serverError}</p>}
+      {server && !server.encryption_ready && <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">Falta cadastrar a <code>INTEGRATIONS_ENCRYPTION_KEY</code> no Supabase (Edge Functions → Secrets). Até lá, não é possível gerar chaves.</p>}
+      {server && !server.cors_restricted && <p className="text-xs text-warn">O servidor aceita chamadas de qualquer site. Cadastre <code>ALLOWED_ORIGIN</code> no Supabase para restringir ao domínio do app.</p>}
+
       {pending.length > 0 && (
         <section aria-label="Aprovações pendentes" className="space-y-2 rounded-xl border border-warn/40 bg-warn/5 p-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-warn" /> O Muse pediu sua aprovação</h3>
@@ -153,7 +165,7 @@ export function MuseSettings() {
           <Field label="Validade"><Select value={days} onChange={(e) => setDays(e.target.value)}><option value="30">30 dias</option><option value="90">90 dias</option><option value="180">180 dias</option><option value="365">365 dias</option></Select></Field>
           <Field label="Permissão"><Select value={canWrite ? 'rw' : 'r'} onChange={(e) => setCanWrite(e.target.value === 'rw')}><option value="rw">Ler e escrever</option><option value="r">Somente ler</option></Select></Field>
         </div>
-        <Button loading={busy} onClick={createKey}><KeyRound className="h-4 w-4" /> Gerar chave</Button>
+        <Button loading={busy} disabled={!server?.encryption_ready} onClick={createKey}><KeyRound className="h-4 w-4" /> Gerar chave</Button>
         {keys.map((k) => (
           <div key={k.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm">
             <span className="font-medium">{k.name}</span>
@@ -166,9 +178,11 @@ export function MuseSettings() {
         {!keys.length && !loadError && <p className="text-xs text-muted">Nenhuma chave ativa. Gere uma para conectar o Muse.</p>}
       </section>
 
+      <MuseJobs connected={keys.length > 0} />
+
       <section aria-label="Avisos ao Muse" className="space-y-3">
         <h3 className="text-sm font-semibold">Avisos do Jarvis para o Muse (webhook assinado)</h3>
-        <p className="text-xs text-muted">Tarefa vencendo, dívida vencendo e alerta crítico. O envio é só para o endereço do <b>seu</b> Muse, assinado e com limite diário.</p>
+        <p className="text-xs text-muted">Tarefa delegada, tarefa vencendo, dívida vencendo e alerta crítico. O envio é só para o endereço do <b>seu</b> Muse, assinado e com limite diário.</p>
         <Field label="Endereço do Muse (https)"><Input defaultValue={settings.webhook_url ?? ''} placeholder="https://…" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (settings.webhook_url ?? '')) void save({ webhook_url: v || null }); }} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Avisar tarefas que vencem em (horas)"><Input type="number" min={1} max={168} defaultValue={settings.notify_task_hours} onBlur={(e) => { const n = Number(e.target.value); if (n !== settings.notify_task_hours && n >= 1) void save({ notify_task_hours: n }); }} /></Field>

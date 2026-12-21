@@ -13,11 +13,37 @@ export interface RunRequest {
   idempotencyKey?: string;
 }
 
+export interface MuseJob {
+  id: string;
+  title: string;
+  status: 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
+  attempt: number;
+  progress: number | null;
+  message: string | null;
+  result: string | null;
+  deadline_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const MUSE_JOB_LABEL: Record<MuseJob['status'], string> = {
+  queued: 'aguardando o Muse',
+  running: 'em andamento',
+  waiting_approval: 'precisa da sua aprovação',
+  succeeded: 'concluída',
+  failed: 'não concluída',
+  cancelled: 'cancelada',
+  expired: 'sem resposta no prazo',
+};
+
 export interface IntegrationServices {
   runAutomation(req: RunRequest): Promise<{ ok: boolean; run?: AutomationRun; message: string }>;
   refreshRun(runId: string): Promise<{ ok: boolean; run?: AutomationRun; message: string }>;
   projectAction(projectId: string, capability: string, input: Record<string, unknown>, confirmed: boolean): Promise<ActionResult>;
   projectHealth(projectId: string): Promise<ConnectorHealth>;
+  /** Delegação ao Muse (só no app do dono; ausente nos atalhos e na API do Muse, para impedir laços). */
+  delegateToMuse?(title: string, instructions: string): Promise<MuseJob>;
+  listMuseJobs?(): Promise<MuseJob[]>;
   /** Monta (no servidor) e cria INATIVO no n8n um rascunho a partir do objetivo. */
   createWorkflowDraft(connectionId: string, goal: string, tz: string): Promise<{ ok: boolean; workflowId?: string; message: string }>;
 }

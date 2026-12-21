@@ -157,7 +157,7 @@ export class FakeDb {
     const rows = this.T(table);
     const uniq: Record<string, string[][]> = {
       muse_idempotency: [['user_id', 'idem_key']], muse_outbox: [['user_id', 'correlation_id']], debt_payments: [['id']], tasks: [['id']], notes: [['id']], calendar_events: [['id']],
-      reminders: [['id']], expenses: [['id']], debts: [['id']], goals: [['id']], project_updates: [['id']], user_memories: [['id']], muse_audit: [['id']],
+      reminders: [['id']], expenses: [['id']], debts: [['id']], goals: [['id']], project_updates: [['id']], user_memories: [['id']], muse_jobs: [['id']], muse_audit: [['id']],
     };
     for (const u of uniq[table] ?? []) {
       if (u.every((k) => p[k] !== undefined) && rows.some((r) => u.every((k) => r[k] === p[k]))) return { code: '23505', message: 'duplicate key value' };
@@ -167,7 +167,7 @@ export class FakeDb {
   defaults(table: string): Row {
     const d: Record<string, Row> = {
       tasks: { status: 'todo', priority: 'medium', deleted_at: null, recurrence: null, completed_at: null },
-      debts: { status: 'open' }, muse_confirmations: { status: 'pending' }, muse_outbox: { status: 'queued', attempts: 0 }, notes: { deleted_at: null }, calendar_events: { deleted_at: null },
+      debts: { status: 'open' }, muse_jobs: { status: 'queued', attempt: 1 }, muse_confirmations: { status: 'pending' }, muse_outbox: { status: 'queued', attempts: 0 }, notes: { deleted_at: null }, calendar_events: { deleted_at: null },
     };
     return d[table] ?? {};
   }

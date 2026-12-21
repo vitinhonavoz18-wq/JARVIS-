@@ -49,7 +49,7 @@ O Muse **nunca** recebe o valor de uma chave. `GET /v1/integrations/keys` devolv
 
 ## 6. Jarvis → Muse (webhook)
 
-Configure em Configurações → Muse o endereço **https** do Muse e ative. Eventos: `task.due`, `debt.due`, `alert.critical` (e `test.ping`). Limites: 20 por varredura e 100 por dia; só para o endereço do Franklin.
+Configure em Configurações → Muse o endereço **https** do Muse e ative. Eventos: `job.requested`, `job.updated`, `task.due`, `debt.due`, `alert.critical` (e `test.ping`). Limites: 20 por varredura e 100 por dia; só para o endereço do Franklin.
 
 Cabeçalhos: `X-Jarvis-Event`, `X-Jarvis-Event-Id`, `X-Jarvis-Correlation-Id`, `X-Jarvis-Timestamp` (segundos), `X-Jarvis-Signature` = `sha256=` + HMAC-SHA256(segredo, `"{timestamp}.{corpo}"`).
 
@@ -67,11 +67,29 @@ if (seen(event.correlation_id)) return ok();                                    
 
 Entrega: responda 2xx. Em 5xx/408/429/rede há retry com backoff (1, 2, 4, 8, 15 min; até 6 tentativas); 4xx é recusa definitiva. Ao esgotar, o evento vira “dead” e o Jarvis cria um alerta. O mesmo `correlation_id` nunca é enfileirado duas vezes.
 
+### Tarefas delegadas (o Jarvis pede, o Muse executa)
+
+O Franklin delega em Configurações → Muse ou dizendo “peça ao Muse para …” (com confirmação). O pedido vai para a mesma fila assinada, nos eventos `job.requested` (com `job_id`, `attempt`, `title`, `instructions`, `deadline_at`) e `job.updated` (aprovação, cancelamento ou prazo encerrado). Sem webhook, o Muse consulta `GET /v1/jobs`.
+
+1. Ao começar: `POST /v1/jobs/{id}/status` com `{ "attempt": 1, "status": "running", "progress": 10 }`.
+2. Antes de um passo crítico (gasto, envio, exclusão): `waiting_approval` com a pergunta em `message`. O Muse só continua quando a tarefa voltar para `running`; ele não consegue se aprovar.
+3. Ao terminar: `succeeded` com `result`, ou `failed` com `message`.
+
+O `attempt` deve ser o recebido: resposta de tentativa antiga é recusada (`stale_attempt`). Prazo encerrado vira `expired`, e o que foi feito é tratado como desconhecido. O dono pode reenviar até 5 tentativas.
+
+**Sem laços:** o Muse não tem rota para criar tarefas, não recebe eco do que ele mesmo informou, os avisos gerados por ele nunca são “críticos” e o banco limita a 20 tarefas ativas e 50 por dia. O resultado é exibido como texto; o Jarvis não o executa.
+
 ## 7. Segurança adicional entregue
 
 - Tetos rígidos de custo de IA/voz (não podem ser elevados por configuração): 1000 requisições e 3 M tokens por dia, US$ 50 por mês, 30 000 caracteres de TTS/dia, 100 transcrições e 200 MB/dia. Contagem atômica no banco.
 - SSRF: webhook, n8n e conectores só aceitam HTTPS público (porta 443), sem credenciais na URL, bloqueando IPs internos/metadados e hosts que resolvem para rede interna; redirecionamentos não são seguidos.
 - CSP no deploy (`scripts/build-worker.mjs`): scripts só do próprio domínio, conexões só ao próprio domínio e ao Supabase.
+
+- `GET /health` devolve `ready: true` só quando a criptografia (com autoteste de cifrar/decifrar) e a conta autorizada estão prontas, sem dizer o que falta.
+
+### Troca da `INTEGRATIONS_ENCRYPTION_KEY`
+
+Gere no próprio aparelho e cadastre em Supabase → Edge Functions → Secrets; nunca em chat ou arquivo. Com a tabela `integration_secrets` **vazia**, a troca é livre. Com segredos gravados, trocar a chave os torna ilegíveis: antes, revogue as chaves do Muse e tenha em mãos as credenciais do n8n e dos projetos para cadastrá-las de novo depois.
 
 ## 8. Limitações conhecidas (honestas)
 

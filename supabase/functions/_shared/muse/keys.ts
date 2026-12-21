@@ -34,7 +34,13 @@ export async function createMuseKey(db: SupabaseClient, store: SecretStore, user
     throw new ApiError(500, 'query_failed', 'Não foi possível criar a chave.');
   }
   // Segredo do webhook (Jarvis → Muse), derivado da chave: o Muse recalcula a partir da chave que já guarda.
-  await store.put(userId, ins.data.id as string, await deriveWebhookSecret(key));
+  try {
+    await store.put(userId, ins.data.id as string, await deriveWebhookSecret(key));
+  } catch {
+    // Sem o segredo cifrado a chave não serve: desfaz para não deixar uma chave ativa que ninguém viu.
+    mustOk(await db.from('api_tokens').delete().eq('id', ins.data.id as string).eq('user_id', userId), 'desfazer a criação da chave');
+    throw new ApiError(503, 'encryption_unavailable', 'A proteção de segredos do servidor não está configurada (INTEGRATIONS_ENCRYPTION_KEY). Nenhuma chave foi criada.');
+  }
   return { id: ins.data.id as string, key, expires_at: expires, scopes: [...new Set(input.scopes)], name, warning: 'Esta é a única vez que a chave aparece. Cole-a agora no cofre seguro do Muse.' };
 }
 

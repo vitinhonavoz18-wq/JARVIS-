@@ -99,6 +99,18 @@ describe('Automation Engine — execução por comando', () => {
     expect(out.reply).toContain('credencial expirada');
   });
 
+  it('delega ao Muse só depois da confirmação e não diz que concluiu', async () => {
+    const job = { id: 'j1', title: 'cotar três hotéis em Recife', status: 'queued' as const, attempt: 1, progress: null, message: null, result: null, deadline_at: '', created_at: '', updated_at: '' };
+    services = { ...fakeServices(), delegateToMuse: async (_t, i) => { calls.push(`muse:${i}`); return job; }, listMuseJobs: async () => [{ ...job, status: 'succeeded', result: 'Hotel B' }] };
+    const out = await say('Peça ao Muse para cotar três hotéis em Recife');
+    expect(out.proposal?.items).toEqual(['cotar três hotéis em Recife']);
+    expect(calls).toHaveLength(0);
+    const done = await say('sim');
+    expect(calls).toEqual(['muse:cotar três hotéis em Recife']);
+    expect(done.reply).toContain('Pedido registrado');
+    expect((await say('qual o status das tarefas do Muse?')).reply).toContain('Hotel B');
+  });
+
   it('sem servidor (Modo Local), informa que exige o Modo Nuvem', async () => {
     services = null;
     const out = await say('execute a automação de relatório de vendas');
