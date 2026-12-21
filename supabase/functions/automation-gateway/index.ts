@@ -9,6 +9,7 @@ import {
 } from '../_shared/automation.ts';
 import { createMuseKey, revokeMuseKey, saveMuseSettings } from '../_shared/muse/keys.ts';
 import { enqueueTestPing, processMuseOutbox } from '../_shared/muse/outbox.ts';
+import { resolveOwner } from '../_shared/muse/auth.ts';
 import { undoAudit } from '../_shared/muse/write.ts';
 import { ApiError } from '../_shared/muse/util.ts';
 import { getSecret } from '../_shared/automation.ts';
@@ -50,8 +51,8 @@ Deno.serve(withCors(async (req) => {
   const b = parsed.data;
   try {
     if (b.action.startsWith('muse_')) {
-      const allowed = Deno.env.get('MUSE_ALLOWED_USER_ID')?.trim().toLowerCase();
-      if (!allowed) return json({ error: 'Integração com o Muse desativada: MUSE_ALLOWED_USER_ID não está configurado no servidor.' }, 503);
+      const allowed = await resolveOwner(db, Deno.env.get('MUSE_ALLOWED_USER_ID'));
+      if (!allowed) return json({ error: 'Integração com o Muse desativada: a conta autorizada não está configurada no servidor.' }, 503);
       if (uid.toLowerCase() !== allowed) return json({ error: 'Esta conta não está autorizada a usar a integração com o Muse.' }, 403);
     }
     switch (b.action) {

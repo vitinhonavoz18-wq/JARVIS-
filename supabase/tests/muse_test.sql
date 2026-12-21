@@ -3,12 +3,12 @@
 -- Testes da integração com o Muse: chaves, escopos, expiração, idempotência, confirmações,
 -- dívidas, auditoria, fila de webhook, tetos de custo, cadastro fechado e isolamento (RLS).
 insert into auth.users (id, email) values
-  ('55555555-5555-5555-5555-555555555555', 'franklin-muse@exemplo.com'),
-  ('66666666-6666-6666-6666-666666666666', 'intruso-muse@exemplo.com');
+  ('5a5a5a5a-5555-4555-8555-555555555555', 'franklin-muse@exemplo.com'),
+  ('6a6a6a6a-6666-4666-8666-666666666666', 'intruso-muse@exemplo.com');
 
 -- ---------------------------------------------------------------- chaves
 set role authenticated;
-select set_config('request.jwt.claim.sub', '55555555-5555-5555-5555-555555555555', false);
+select set_config('request.jwt.claim.sub', '5a5a5a5a-5555-4555-8555-555555555555', false);
 -- O app NÃO consegue criar chave do Muse (só o servidor).
 do $$ begin
   begin
@@ -24,32 +24,32 @@ reset role;
 do $$ begin
   begin
     insert into public.api_tokens (user_id, name, token_hash, token_prefix, kind, scopes, expires_at)
-    values ('55555555-5555-5555-5555-555555555555', 'x', repeat('b', 64), 'jmu_bbbb', 'muse', '{jarvis:admin}', now() + interval '1 day');
+    values ('5a5a5a5a-5555-4555-8555-555555555555', 'x', repeat('b', 64), 'jmu_bbbb', 'muse', '{jarvis:admin}', now() + interval '1 day');
     raise exception 'escopo inválido aceito';
   exception when check_violation then null; end;
   begin
     insert into public.api_tokens (user_id, name, token_hash, token_prefix, kind, scopes, expires_at)
-    values ('55555555-5555-5555-5555-555555555555', 'x', repeat('b', 64), 'jmu_bbbb', 'muse', '{}', now() + interval '1 day');
+    values ('5a5a5a5a-5555-4555-8555-555555555555', 'x', repeat('b', 64), 'jmu_bbbb', 'muse', '{}', now() + interval '1 day');
     raise exception 'escopo vazio aceito';
   exception when check_violation then null; end;
   begin
     insert into public.api_tokens (user_id, name, token_hash, token_prefix, kind, scopes)
-    values ('55555555-5555-5555-5555-555555555555', 'x', repeat('b', 64), 'jmu_bbbb', 'muse', '{jarvis:read}');
+    values ('5a5a5a5a-5555-4555-8555-555555555555', 'x', repeat('b', 64), 'jmu_bbbb', 'muse', '{jarvis:read}');
     raise exception 'chave sem validade aceita';
   exception when check_violation then null; end;
 end $$;
 
 insert into public.api_tokens (id, user_id, name, token_hash, token_prefix, kind, scopes, expires_at) values
-  ('aaaa5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'Muse leitura', repeat('1', 64), 'jmu_1111', 'muse', '{jarvis:read}', now() + interval '30 days'),
-  ('aaaa5555-0000-0000-0000-000000000002', '55555555-5555-5555-5555-555555555555', 'Muse expirada', repeat('2', 64), 'jmu_2222', 'muse', '{jarvis:read}', now() - interval '1 minute'),
-  ('aaaa5555-0000-0000-0000-000000000003', '55555555-5555-5555-5555-555555555555', 'Muse revogada', repeat('3', 64), 'jmu_3333', 'muse', '{jarvis:read,jarvis:write}', now() + interval '30 days');
+  ('aaaa5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'Muse leitura', repeat('1', 64), 'jmu_1111', 'muse', '{jarvis:read}', now() + interval '30 days'),
+  ('aaaa5555-0000-0000-0000-000000000002', '5a5a5a5a-5555-4555-8555-555555555555', 'Muse expirada', repeat('2', 64), 'jmu_2222', 'muse', '{jarvis:read}', now() - interval '1 minute'),
+  ('aaaa5555-0000-0000-0000-000000000003', '5a5a5a5a-5555-4555-8555-555555555555', 'Muse revogada', repeat('3', 64), 'jmu_3333', 'muse', '{jarvis:read,jarvis:write}', now() + interval '30 days');
 update public.api_tokens set revoked_at = now() where id = 'aaaa5555-0000-0000-0000-000000000003';
 insert into public.api_tokens (user_id, name, token_hash, token_prefix) values
-  ('55555555-5555-5555-5555-555555555555', 'Atalho iPhone', repeat('4', 64), 'jfv_4444');
+  ('5a5a5a5a-5555-4555-8555-555555555555', 'Atalho iPhone', repeat('4', 64), 'jfv_4444');
 
 do $$ declare r jsonb; begin
   r := public.use_muse_key(repeat('1', 64));
-  assert r->>'status' = 'ok' and r->>'user_id' = '55555555-5555-5555-5555-555555555555', 'chave válida recusada';
+  assert r->>'status' = 'ok' and r->>'user_id' = '5a5a5a5a-5555-4555-8555-555555555555', 'chave válida recusada';
   assert r->'scopes' = '["jarvis:read"]'::jsonb, 'escopos incorretos';
   assert (select last_used_at from public.api_tokens where id = 'aaaa5555-0000-0000-0000-000000000001') is not null, 'último uso não registrado';
   assert public.use_muse_key(repeat('2', 64))->>'status' = 'expired', 'chave expirada aceita';
@@ -58,7 +58,7 @@ do $$ declare r jsonb; begin
   -- chave de atalho não vale para o Muse, e a do Muse não vale para o comando de voz
   assert public.use_muse_key(repeat('4', 64))->>'status' = 'invalid', 'chave de atalho aceita pelo Muse';
   assert public.use_api_token(repeat('1', 64)) is null, 'chave do Muse aceita pelo comando de voz';
-  assert public.use_api_token(repeat('4', 64)) = '55555555-5555-5555-5555-555555555555', 'chave de atalho deixou de funcionar';
+  assert public.use_api_token(repeat('4', 64)) = '5a5a5a5a-5555-4555-8555-555555555555', 'chave de atalho deixou de funcionar';
   -- revogação é imediata
   update public.api_tokens set revoked_at = now() where id = 'aaaa5555-0000-0000-0000-000000000001';
   assert public.use_muse_key(repeat('1', 64))->>'status' = 'revoked', 'revogação não foi imediata';
@@ -78,41 +78,41 @@ end $$;
 
 -- ---------------------------------------------------------------- idempotência
 do $$ declare r jsonb; h1 text := repeat('c', 64); h2 text := repeat('d', 64); begin
-  r := public.muse_idem_begin('55555555-5555-5555-5555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h1);
+  r := public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h1);
   assert r->>'state' = 'new', 'primeira chamada deveria ser nova';
-  r := public.muse_idem_begin('55555555-5555-5555-5555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h1);
+  r := public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h1);
   assert r->>'state' = 'in_progress', 'repetição durante a execução deveria aguardar';
-  r := public.muse_idem_begin('55555555-5555-5555-5555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h2);
+  r := public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h2);
   assert r->>'state' = 'hash_mismatch', 'mesma chave com outro conteúdo deveria ser recusada';
   update public.muse_idempotency set status = 'done', response_status = 201, response = '{"ok":true}'::jsonb where idem_key = 'idem-key-0001';
-  r := public.muse_idem_begin('55555555-5555-5555-5555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h1);
+  r := public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0001', h1);
   assert r->>'state' = 'replay' and (r->>'response_status')::int = 201 and r->'response' = '{"ok":true}'::jsonb, 'replay incorreto';
   -- tentativa antiga sem resposta: refazer é permitido (takeover)
-  r := public.muse_idem_begin('55555555-5555-5555-5555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0002', h1);
+  r := public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0002', h1);
   update public.muse_idempotency set started_at = now() - interval '5 minutes' where idem_key = 'idem-key-0002';
-  r := public.muse_idem_begin('55555555-5555-5555-5555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0002', h1);
+  r := public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', 'aaaa5555-0000-0000-0000-000000000003', 'idem-key-0002', h1);
   assert r->>'state' = 'takeover', 'takeover não liberado';
   -- a chave é por usuário
-  r := public.muse_idem_begin('66666666-6666-6666-6666-666666666666', null, 'idem-key-0001', h1);
+  r := public.muse_idem_begin('6a6a6a6a-6666-4666-8666-666666666666', null, 'idem-key-0001', h1);
   assert r->>'state' = 'new', 'idempotência vazou entre usuários';
   begin
-    perform public.muse_idem_begin('55555555-5555-5555-5555-555555555555', null, 'curta', h1);
+    perform public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', null, 'curta', h1);
     raise exception 'chave de idempotência curta aceita';
   exception when check_violation then null; end;
 end $$;
 
 -- ---------------------------------------------------------------- confirmações
 insert into public.muse_confirmations (id, user_id, action, content_hash, summary, expires_at) values
-  ('cccc5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('e', 64), 'Excluir tarefa X', now() + interval '10 minutes'),
-  ('cccc5555-0000-0000-0000-000000000002', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('e', 64), 'Excluir tarefa Y', now() - interval '1 minute');
+  ('cccc5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('e', 64), 'Excluir tarefa X', now() + interval '10 minutes'),
+  ('cccc5555-0000-0000-0000-000000000002', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('e', 64), 'Excluir tarefa Y', now() - interval '1 minute');
 
 do $$ begin
   -- sem aprovação, não consome
-  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('e', 64))->>'reason' = 'not_approved', 'consumiu sem aprovação';
+  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('e', 64))->>'reason' = 'not_approved', 'consumiu sem aprovação';
 end $$;
 
 set role authenticated;
-select set_config('request.jwt.claim.sub', '55555555-5555-5555-5555-555555555555', false);
+select set_config('request.jwt.claim.sub', '5a5a5a5a-5555-4555-8555-555555555555', false);
 do $$ begin
   -- o dono vê e aprova no app
   assert (select count(*) from public.muse_confirmations) = 2, 'dono não vê confirmações';
@@ -136,49 +136,49 @@ reset role;
 
 do $$ begin
   -- ação diferente / conteúdo diferente não consomem
-  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.bulk', repeat('e', 64))->>'reason' = 'mismatch', 'confirmação serviu para outra ação';
-  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('0', 64))->>'reason' = 'mismatch', 'confirmação serviu para outro conteúdo';
+  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.bulk', repeat('e', 64))->>'reason' = 'mismatch', 'confirmação serviu para outra ação';
+  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('0', 64))->>'reason' = 'mismatch', 'confirmação serviu para outro conteúdo';
   -- outro usuário não consome
-  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '66666666-6666-6666-6666-666666666666', 'tasks.delete', repeat('e', 64))->>'reason' = 'not_found', 'confirmação serviu para outro usuário';
+  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '6a6a6a6a-6666-4666-8666-666666666666', 'tasks.delete', repeat('e', 64))->>'reason' = 'not_found', 'confirmação serviu para outro usuário';
   -- uso único
-  assert (public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('e', 64))->>'ok')::boolean, 'não consumiu a confirmação aprovada';
-  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('e', 64))->>'reason' = 'already_used', 'confirmação usada duas vezes';
+  assert (public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('e', 64))->>'ok')::boolean, 'não consumiu a confirmação aprovada';
+  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('e', 64))->>'reason' = 'already_used', 'confirmação usada duas vezes';
   -- expirada
   update public.muse_confirmations set status = 'approved' where id = 'cccc5555-0000-0000-0000-000000000002';
-  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000002', '55555555-5555-5555-5555-555555555555', 'tasks.delete', repeat('e', 64))->>'reason' = 'expired', 'confirmação expirada consumida';
+  assert public.muse_consume_confirmation('cccc5555-0000-0000-0000-000000000002', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.delete', repeat('e', 64))->>'reason' = 'expired', 'confirmação expirada consumida';
 end $$;
 
 -- ---------------------------------------------------------------- dívidas
 insert into public.debts (id, user_id, creditor, original_amount, due_date) values
-  ('dddd5555-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'Fornecedor', 1000.00, current_date + 3);
-insert into public.debt_payments (user_id, debt_id, amount) values ('55555555-5555-5555-5555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 400.00);
+  ('dddd5555-0000-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'Fornecedor', 1000.00, current_date + 3);
+insert into public.debt_payments (user_id, debt_id, amount) values ('5a5a5a5a-5555-4555-8555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 400.00);
 do $$ begin
   assert (select status from public.debts) = 'open', 'dívida quitada cedo demais';
   begin
-    insert into public.debt_payments (user_id, debt_id, amount) values ('55555555-5555-5555-5555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 700.00);
+    insert into public.debt_payments (user_id, debt_id, amount) values ('5a5a5a5a-5555-4555-8555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 700.00);
     raise exception 'pagamento acima do saldo aceito';
   exception when sqlstate 'P0422' then null; end;
-  insert into public.debt_payments (user_id, debt_id, amount) values ('55555555-5555-5555-5555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 600.00);
+  insert into public.debt_payments (user_id, debt_id, amount) values ('5a5a5a5a-5555-4555-8555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 600.00);
   assert (select status from public.debts) = 'paid', 'dívida não foi quitada';
   begin
-    insert into public.debt_payments (user_id, debt_id, amount) values ('55555555-5555-5555-5555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 1.00);
+    insert into public.debt_payments (user_id, debt_id, amount) values ('5a5a5a5a-5555-4555-8555-555555555555', 'dddd5555-0000-0000-0000-000000000001', 1.00);
     raise exception 'pagamento em dívida quitada aceito';
   exception when others then if sqlerrm = 'pagamento em dívida quitada aceito' then raise; end if; end;
   -- pagamento em dívida de outro usuário é impossível
   begin
-    insert into public.debt_payments (user_id, debt_id, amount) values ('66666666-6666-6666-6666-666666666666', 'dddd5555-0000-0000-0000-000000000001', 1.00);
+    insert into public.debt_payments (user_id, debt_id, amount) values ('6a6a6a6a-6666-4666-8666-666666666666', 'dddd5555-0000-0000-0000-000000000001', 1.00);
     raise exception 'pagamento cruzado entre usuários aceito';
   exception when others then if sqlerrm = 'pagamento cruzado entre usuários aceito' then raise; end if; end;
 end $$;
 
 -- ---------------------------------------------------------------- auditoria, fila, webhook, segredos
 insert into public.muse_audit (id, user_id, action, summary, status) values
-  ('aaaa5555-1111-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'tasks.create', 'Criou tarefa', 'applied');
+  ('aaaa5555-1111-0000-0000-000000000001', '5a5a5a5a-5555-4555-8555-555555555555', 'tasks.create', 'Criou tarefa', 'applied');
 insert into public.muse_outbox (user_id, event_type, correlation_id, payload) values
-  ('55555555-5555-5555-5555-555555555555', 'task.due', 'task.due:abc:2026-12-22', '{}'::jsonb);
+  ('5a5a5a5a-5555-4555-8555-555555555555', 'task.due', 'task.due:abc:2026-12-22', '{}'::jsonb);
 do $$ declare n int; begin
   begin
-    insert into public.muse_outbox (user_id, event_type, correlation_id, payload) values ('55555555-5555-5555-5555-555555555555', 'task.due', 'task.due:abc:2026-12-22', '{}'::jsonb);
+    insert into public.muse_outbox (user_id, event_type, correlation_id, payload) values ('5a5a5a5a-5555-4555-8555-555555555555', 'task.due', 'task.due:abc:2026-12-22', '{}'::jsonb);
     raise exception 'evento duplicado aceito';
   exception when unique_violation then null; end;
   select count(*) into n from public.claim_muse_outbox(10);
@@ -186,14 +186,14 @@ do $$ declare n int; begin
   assert (select count(*) from public.claim_muse_outbox(10)) = 0, 'evento reivindicado duas vezes';
 end $$;
 insert into public.integration_secrets (user_id, owner_type, owner_id, name, value_enc) values
-  ('55555555-5555-5555-5555-555555555555', 'muse_key', 'aaaa5555-0000-0000-0000-000000000003', 'muse_webhook', 'v1:xx:yy');
+  ('5a5a5a5a-5555-4555-8555-555555555555', 'muse_key', 'aaaa5555-0000-0000-0000-000000000003', 'muse_webhook', 'v1:xx:yy');
 insert into public.project_updates (user_id, project_id, note, progress)
-  select '55555555-5555-5555-5555-555555555555', id, 'x', 10 from public.projects limit 0;
-insert into public.muse_settings (user_id) values ('55555555-5555-5555-5555-555555555555');
+  select '5a5a5a5a-5555-4555-8555-555555555555', id, 'x', 10 from public.projects limit 0;
+insert into public.muse_settings (user_id) values ('5a5a5a5a-5555-4555-8555-555555555555');
 
 -- ---------------------------------------------------------------- isolamento e privilégios (RLS)
 set role authenticated;
-select set_config('request.jwt.claim.sub', '66666666-6666-6666-6666-666666666666', false);
+select set_config('request.jwt.claim.sub', '6a6a6a6a-6666-4666-8666-666666666666', false);
 do $$ declare n int; begin
   assert (select count(*) from public.muse_audit) = 0, 'VAZAMENTO: B vê auditoria de A';
   assert (select count(*) from public.muse_confirmations) = 0, 'VAZAMENTO: B vê confirmações de A';
@@ -208,17 +208,17 @@ do $$ declare n int; begin
   begin perform * from public.muse_rate_limits; raise exception 'B leu limites'; exception when insufficient_privilege then null; end;
   begin perform * from public.owner_lock; raise exception 'B leu owner_lock'; exception when insufficient_privilege then null; end;
   begin perform * from public.integration_secrets; raise exception 'B leu segredos'; exception when insufficient_privilege then null; end;
-  begin insert into public.debts (creditor, original_amount, user_id) values ('x', 1, '55555555-5555-5555-5555-555555555555'); raise exception 'B criou dívida para A'; exception when insufficient_privilege then null; end;
+  begin insert into public.debts (creditor, original_amount, user_id) values ('x', 1, '5a5a5a5a-5555-4555-8555-555555555555'); raise exception 'B criou dívida para A'; exception when insufficient_privilege then null; end;
 end $$;
 -- Nem o dono (autenticado) escreve em auditoria/fila/idempotência, nem executa as funções do servidor.
-select set_config('request.jwt.claim.sub', '55555555-5555-5555-5555-555555555555', false);
+select set_config('request.jwt.claim.sub', '5a5a5a5a-5555-4555-8555-555555555555', false);
 do $$ begin
-  begin insert into public.muse_audit (id, user_id, action, summary) values (gen_random_uuid(), '55555555-5555-5555-5555-555555555555', 'x', 'forjada'); raise exception 'app forjou auditoria'; exception when insufficient_privilege then null; end;
-  begin insert into public.muse_outbox (user_id, event_type, correlation_id) values ('55555555-5555-5555-5555-555555555555', 'task.due', 'forjado-0001'); raise exception 'app forjou fila'; exception when insufficient_privilege then null; end;
+  begin insert into public.muse_audit (id, user_id, action, summary) values (gen_random_uuid(), '5a5a5a5a-5555-4555-8555-555555555555', 'x', 'forjada'); raise exception 'app forjou auditoria'; exception when insufficient_privilege then null; end;
+  begin insert into public.muse_outbox (user_id, event_type, correlation_id) values ('5a5a5a5a-5555-4555-8555-555555555555', 'task.due', 'forjado-0001'); raise exception 'app forjou fila'; exception when insufficient_privilege then null; end;
   begin perform public.use_muse_key(repeat('1', 64)); raise exception 'app executou use_muse_key'; exception when insufficient_privilege then null; end;
-  begin perform public.muse_idem_begin('55555555-5555-5555-5555-555555555555', null, 'idem-key-9999', repeat('c', 64)); raise exception 'app executou idem_begin'; exception when insufficient_privilege then null; end;
-  begin perform public.muse_consume_confirmation(gen_random_uuid(), '55555555-5555-5555-5555-555555555555', 'x', repeat('c', 64)); raise exception 'app consumiu confirmação'; exception when insufficient_privilege then null; end;
-  begin perform public.usage_reserve('55555555-5555-5555-5555-555555555555', 'tts_chars', 1, 100); raise exception 'app executou usage_reserve'; exception when insufficient_privilege then null; end;
+  begin perform public.muse_idem_begin('5a5a5a5a-5555-4555-8555-555555555555', null, 'idem-key-9999', repeat('c', 64)); raise exception 'app executou idem_begin'; exception when insufficient_privilege then null; end;
+  begin perform public.muse_consume_confirmation(gen_random_uuid(), '5a5a5a5a-5555-4555-8555-555555555555', 'x', repeat('c', 64)); raise exception 'app consumiu confirmação'; exception when insufficient_privilege then null; end;
+  begin perform public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'tts_chars', 1, 100); raise exception 'app executou usage_reserve'; exception when insufficient_privilege then null; end;
   -- o dono vê e revoga as próprias chaves, mas não as reativa nem muda escopos
   assert (select count(*) from public.api_tokens where kind = 'muse') = 3, 'dono não vê as próprias chaves';
   begin update public.api_tokens set scopes = '{jarvis:write}' where kind = 'muse'; raise exception 'app alterou escopos'; exception when insufficient_privilege then null; end;
@@ -228,12 +228,12 @@ reset role;
 
 -- ---------------------------------------------------------------- tetos de custo
 do $$ begin
-  assert public.usage_reserve('55555555-5555-5555-5555-555555555555', 'tts_chars', 600, 1000), 'reserva dentro do teto recusada';
-  assert not public.usage_reserve('55555555-5555-5555-5555-555555555555', 'tts_chars', 500, 1000), 'teto de TTS ultrapassado';
-  assert public.usage_reserve('55555555-5555-5555-5555-555555555555', 'tts_chars', 400, 1000), 'reserva exata do teto recusada';
-  perform public.usage_reserve('55555555-5555-5555-5555-555555555555', 'tts_chars', -600, 1000);
-  assert public.usage_reserve('55555555-5555-5555-5555-555555555555', 'tts_chars', 500, 1000), 'estorno não liberou o saldo';
-  begin perform public.usage_reserve('55555555-5555-5555-5555-555555555555', 'requests; drop table x', 1, 1); raise exception 'campo arbitrário aceito'; exception when others then if sqlerrm = 'campo arbitrário aceito' then raise; end if; end;
+  assert public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'tts_chars', 600, 1000), 'reserva dentro do teto recusada';
+  assert not public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'tts_chars', 500, 1000), 'teto de TTS ultrapassado';
+  assert public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'tts_chars', 400, 1000), 'reserva exata do teto recusada';
+  perform public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'tts_chars', -600, 1000);
+  assert public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'tts_chars', 500, 1000), 'estorno não liberou o saldo';
+  begin perform public.usage_reserve('5a5a5a5a-5555-4555-8555-555555555555', 'requests; drop table x', 1, 1); raise exception 'campo arbitrário aceito'; exception when others then if sqlerrm = 'campo arbitrário aceito' then raise; end if; end;
 end $$;
 
 -- ---------------------------------------------------------------- cadastro fechado

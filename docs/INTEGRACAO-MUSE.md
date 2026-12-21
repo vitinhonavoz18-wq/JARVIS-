@@ -12,19 +12,19 @@ Contrato completo: [`muse-openapi.json`](./muse-openapi.json) (também servido s
 
 Para revogar: **Configurações → Muse → Revogar** (vale na hora). O servidor guarda só o hash (SHA-256) da chave; ela nunca é devolvida por nenhuma resposta.
 
-## 2. Configuração do servidor (uma vez, por quem opera o projeto)
+## 2. Configuração do servidor (automática no deploy)
 
-| Secret (Supabase) | Para quê | Obrigatório |
+O workflow **Publicar JARVIS** aplica migrations, publica as funções e cria o que faltar, sem sobrescrever o que já existe. Ele depende de **um** segredo no GitHub (ambiente `production`): `SUPABASE_ACCESS_TOKEN`, token pessoal do Supabase que começa com `sbp_`.
+
+| Item | Onde fica | Quem cria |
 |---|---|---|
-| `MUSE_ALLOWED_USER_ID` | UUID da conta do Franklin (Supabase → Authentication → Users). Sem ele a integração responde `503 not_configured` (falha fechada). | sim |
-| `INTEGRATIONS_ENCRYPTION_KEY` | Cifra (AES-256-GCM, AAD por dono) o segredo do webhook e as credenciais de projetos/n8n. `openssl rand -base64 32` | sim |
-| `ALLOWED_ORIGIN` | Origem(ns) do app (`https://seu-dominio`, separadas por vírgula). **Enquanto não for definida o CORS continua aberto (`*`)** e há um aviso no log. | recomendado |
-| `MUSE_RATE_READ_PER_MIN` / `MUSE_RATE_WRITE_PER_MIN` | Limite por chave (padrão 120 / 30 por minuto). | não |
+| Conta autorizada | Vault: `muse_owner_id` → `owner_lock.owner_id` (a variável `MUSE_ALLOWED_USER_ID`, se existir, tem prioridade). Sem nenhum dos dois: `503 not_configured`. | quem opera o projeto |
+| Cron por minuto (lembretes, automações, avisos ao Muse) | Vault: `project_url` e `cron_secret`; agendado pela migration `20261222000006` | quem opera o projeto |
+| `INTEGRATIONS_ENCRYPTION_KEY` | secret da função (cifra AES-256-GCM) | deploy, se faltar |
+| `ALLOWED_ORIGIN` | secret da função: domínio do app + origens do app Android/iOS. Sem ela o CORS fica aberto (`*`). | deploy, se faltar |
+| `MUSE_RATE_READ_PER_MIN` / `MUSE_RATE_WRITE_PER_MIN` | secret opcional (padrão 120 / 30) | opcional |
 
-```bash
-supabase secrets set MUSE_ALLOWED_USER_ID=<uuid-do-franklin>
-supabase secrets set ALLOWED_ORIGIN=https://seu-dominio
-```
+O repositório é público: nunca grave aqui identificadores de conta, tokens ou segredos.
 
 **Fechar o cadastro público.** A migration instala um gatilho em `auth.users`. Se já existir usuário (produção), ele **trava novos cadastros automaticamente**; em banco vazio fica aberto (para o primeiro acesso e para o CI). Para travar/destravar: `select public.set_signups_locked(true);` (somente `service_role`). Recomendação adicional: desligue “Allow new users to sign up” em Authentication → Providers → Email. A aba “Criar conta” foi removida do login.
 

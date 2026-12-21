@@ -2,7 +2,7 @@
  * Autenticação da API do Muse.
  * - Chave própria (jmu_…) comparada pelo HASH; o banco nunca guarda nem devolve a chave.
  * - Escopos jarvis:read / jarvis:write, validade, revogação imediata (consulta a cada pedido) e último uso.
- * - Allowlist de UM usuário no servidor (MUSE_ALLOWED_USER_ID). Sem ela configurada, tudo é recusado.
+ * - Allowlist de UM usuário no servidor (MUSE_ALLOWED_USER_ID ou o dono registrado no banco). Sem ela, tudo é recusado.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ApiError, isUuid, sha256Hex } from './util.ts';
@@ -32,9 +32,19 @@ export function envFrom(get: (k: string) => string | undefined): MuseEnv {
   return { allowedUserId: get('MUSE_ALLOWED_USER_ID')?.trim().toLowerCase(), rateReadPerMin: n('MUSE_RATE_READ_PER_MIN', 120), rateWritePerMin: n('MUSE_RATE_WRITE_PER_MIN', 30) };
 }
 
+/** Conta autorizada: a variável do servidor, se existir; senão, o dono registrado no banco. Nada configurado = undefined (tudo recusado). */
+export async function resolveOwner(db: SupabaseClient, envValue: string | undefined): Promise<string | undefined> {
+  const fixed = envValue?.trim().toLowerCase();
+  if (fixed) return fixed;
+  const { data, error } = await db.rpc('muse_owner_id');
+  if (error) throw new ApiError(503, 'dependency_unavailable', 'Não foi possível verificar a conta autorizada. Tente novamente.', { retryable: true });
+  return typeof data === 'string' ? data.toLowerCase() : undefined;
+}
+
 export async function authenticate(req: Request, db: SupabaseClient, env: MuseEnv): Promise<MuseAuth> {
-  if (!isUuid(env.allowedUserId)) {
-    throw new ApiError(503, 'not_configured', 'Integração desativada: o servidor não tem o usuário autorizado configurado (MUSE_ALLOWED_USER_ID).');
+  const allowed = await resolveOwner(db, env.allowedUserId);
+  if (!isUuid(allowed)) {
+    throw new ApiError(503, 'not_configured', 'Integração desativada: o servidor não tem o usuário autorizado configurado.');
   }
   // A chave nunca pode viajar na URL (iria parar em logs de proxy).
   const url = new URL(req.url);
@@ -51,7 +61,7 @@ export async function authenticate(req: Request, db: SupabaseClient, env: MuseEn
   if (r.status === 'expired') throw new ApiError(401, 'key_expired', 'Esta chave expirou. Gere outra no Jarvis.');
   if (r.status !== 'ok' || !r.user_id || !r.key_id) throw new ApiError(401, 'invalid_key', 'Chave ausente ou inválida.', { headers: { 'WWW-Authenticate': 'Bearer' } });
   // Allowlist de um único usuário: mesmo uma chave válida de outra conta é recusada.
-  if (r.user_id.toLowerCase() !== env.allowedUserId) throw new ApiError(403, 'forbidden', 'Esta conta não está autorizada a usar a integração.');
+  if (r.user_id.toLowerCase() !== allowed) throw new ApiError(403, 'forbidden', 'Esta conta não está autorizada a usar a integração.');
   const scopes = (r.scopes ?? []).filter((s): s is Scope => s === 'jarvis:read' || s === 'jarvis:write');
   return { userId: r.user_id, keyId: r.key_id, scopes, expiresAt: r.expires_at ?? null };
 }

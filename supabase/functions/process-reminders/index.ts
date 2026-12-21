@@ -94,9 +94,13 @@ async function send(r: Reminder, d: Device): Promise<{ ok: boolean; error?: stri
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
   const secret = req.headers.get('x-cron-secret') ?? '';
-  if (!CRON_SECRET || !constantTimeEqual(secret, CRON_SECRET)) return json({ error: 'não autorizado' }, 401);
-
+  if (!secret) return json({ error: 'não autorizado' }, 401);
   const db = adminClient();
+  // Aceita a variável do servidor ou o segredo do Vault (conferido dentro do banco, nunca devolvido).
+  let authorized = Boolean(CRON_SECRET) && constantTimeEqual(secret, CRON_SECRET!);
+  if (!authorized) authorized = (await db.rpc('check_cron_secret', { p_secret: secret })).data === true;
+  if (!authorized) return json({ error: 'não autorizado' }, 401);
+
   const now = new Date();
   // Fila de automações (despacho, retentativas, prazos) roda no mesmo agendamento.
   const automations = await processQueue(db).catch((e) => {

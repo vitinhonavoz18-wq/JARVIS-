@@ -8,6 +8,8 @@ export interface FakeError { code?: string; message: string }
 export class FakeDb {
   /** Relógio simulado (ms) usado pelas RPCs de fila; se ausente, usa o relógio real. */
   nowMs?: number;
+  /** Dono registrado no banco (owner_lock.owner_id). */
+  ownerId: string | null = null;
   tables: Record<string, Row[]> = {};
   selects: { table: string; cols: string }[] = [];
   /** Falhas injetadas: { table, op } → erro devolvido uma vez. */
@@ -235,6 +237,8 @@ export class FakeDb {
         c.consumed_at = new Date().toISOString();
         return { data: { ok: true }, error: null };
       }
+      case 'muse_owner_id':
+        return { data: this.ownerId, error: null };
       case 'claim_muse_outbox': {
         const due = this.T('muse_outbox').filter((e) => e.status === 'queued' && new Date(e.next_attempt_at as string ?? 0).getTime() <= now);
         due.forEach((e) => { e.status = 'sending'; e.attempts = Number(e.attempts) + 1; });

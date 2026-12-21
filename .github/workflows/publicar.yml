@@ -61,11 +61,22 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
-          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD; do
-            if [[ -z "${!name}" ]]; then echo "::error::Configure $name no GitHub"; exit 1; fi
-          done
-          supabase link --project-ref "$PROJECT_REF"
-          supabase db push --linked --yes
+          if [[ ! "$SUPABASE_ACCESS_TOKEN" =~ ^sbp_[A-Za-z0-9_]+$ ]]; then
+            echo '::error::SUPABASE_ACCESS_TOKEN inválido: gere um token pessoal em https://supabase.com/dashboard/account/tokens (começa com sbp_) e salve-o no ambiente production do GitHub.'
+            exit 1
+          fi
+          # O token basta para acessar o banco (login temporário); a senha é só a alternativa.
+          publicar_banco() { supabase link --project-ref "$PROJECT_REF" && supabase db push --linked --yes; }
+          (unset SUPABASE_DB_PASSWORD; publicar_banco < /dev/null) || publicar_banco < /dev/null
+          # Configuração do servidor: cria só o que falta, nunca sobrescreve e nunca imprime valores.
+          existentes=$(supabase secrets list --project-ref "$PROJECT_REF" --output json | jq -er '[.[].name] | join(" ")')
+          if [[ " $existentes " != *' INTEGRATIONS_ENCRYPTION_KEY '* ]]; then
+            chave=$(openssl rand -base64 32); echo "::add-mask::$chave"
+            supabase secrets set --project-ref "$PROJECT_REF" "INTEGRATIONS_ENCRYPTION_KEY=$chave" > /dev/null
+          fi
+          if [[ " $existentes " != *' ALLOWED_ORIGIN '* ]]; then
+            supabase secrets set --project-ref "$PROJECT_REF" 'ALLOWED_ORIGIN=https://jarvis.conectfly.com.br,https://localhost,capacitor://localhost' > /dev/null
+          fi
           supabase functions deploy --project-ref "$PROJECT_REF" --use-api
           functions=$(supabase functions list --project-ref "$PROJECT_REF" --output json)
           for slug in ai-chat jarvis-command automation-gateway process-reminders transcribe jarvis-events tts muse-api; do
