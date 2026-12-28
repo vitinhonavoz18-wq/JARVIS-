@@ -3,17 +3,24 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath, URL } from 'node:url';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const BUILD_ID = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
 
-/** Versiona o cache do service worker a cada build. */
+/**
+ * Versiona o cache do service worker a cada build e lista os arquivos que o app precisa para abrir sem internet.
+ * Ficam de fora os alfabetos que o português não usa e o núcleo 3D, que é decorativo e pesado.
+ */
 function swVersion() {
   return {
     name: 'jarvis-sw-version',
     closeBundle() {
       const f = 'dist/sw.js';
-      if (existsSync(f)) writeFileSync(f, readFileSync(f, 'utf8').replaceAll('__BUILD_ID__', BUILD_ID));
+      if (!existsSync(f)) return;
+      const assets = readdirSync('dist/assets')
+        .filter((name) => /\.(js|css)$/.test(name) ? !name.startsWith('three') : /-latin-wght-normal.*\.woff2$/.test(name))
+        .map((name) => `/assets/${name}`);
+      writeFileSync(f, readFileSync(f, 'utf8').replaceAll('__BUILD_ID__', BUILD_ID).replace("'__ASSETS__'", JSON.stringify(assets).slice(1, -1)));
     },
   };
 }

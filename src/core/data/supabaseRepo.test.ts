@@ -11,7 +11,7 @@ function fakeClient(calls: string[][]) {
       calls[calls.length - 1].push(`${name}:${args.map(String).join(',')}`);
       return chain;
     };
-    for (const m of ['select', 'eq', 'is', 'in', 'gte', 'lt', 'lte', 'not', 'or', 'order', 'limit', 'update', 'delete', 'insert']) chain[m] = rec(m);
+    for (const m of ['select', 'eq', 'is', 'in', 'gte', 'lt', 'lte', 'not', 'or', 'order', 'range', 'update', 'delete', 'insert']) chain[m] = rec(m);
     chain.maybeSingle = async () => ({ data: null, error: null });
     chain.single = async () => ({ data: {}, error: null });
     chain.then = (res: (v: unknown) => void) => res({ data: [], error: null });
@@ -33,6 +33,34 @@ describe('SupabaseRepo — filtro por dono em todas as operações', () => {
     for (const c of calls) expect(c).toContain('eq:user_id,user-a');
     // O user_id enviado num patch é descartado.
     expect(calls[2].some((x) => x.includes('hacker'))).toBe(false);
+  });
+});
+
+describe('SupabaseRepo — listas grandes', () => {
+  /** Servidor falso com o teto de 1000 linhas por resposta, igual ao do Supabase. */
+  const server = (total: number, asked: number[][]) => {
+    const chain: Record<string, unknown> = {};
+    for (const m of ['select', 'eq', 'order']) chain[m] = () => chain;
+    chain.range = async (from: number, to: number) => {
+      asked.push([from, to]);
+      const size = Math.min(to - from + 1, 1000, Math.max(0, total - from));
+      return { data: Array.from({ length: size }, (_, i) => ({ id: from + i })), error: null };
+    };
+    return { from: () => chain } as unknown as SupabaseClient;
+  };
+
+  it('traz todas as linhas além do teto de 1000 do servidor', async () => {
+    const asked: number[][] = [];
+    const rows = await new SupabaseRepo(server(2350, asked), 'user-a').table('notes').list();
+    expect(rows).toHaveLength(2350);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2350);
+    expect(asked).toEqual([[0, 999], [1000, 1999], [2000, 2999]]);
+  });
+
+  it('respeita o limite pedido com uma única consulta', async () => {
+    const asked: number[][] = [];
+    expect(await new SupabaseRepo(server(5000, asked), 'user-a').table('notes').list({ limit: 80 })).toHaveLength(80);
+    expect(asked).toEqual([[0, 79]]);
   });
 });
 

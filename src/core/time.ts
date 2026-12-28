@@ -119,6 +119,15 @@ export function localIsoToUtc(local: string, tz: string = DEFAULT_TZ): { date: D
 }
 
 /** Formata um instante UTC como "YYYY-MM-DDTHH:mm" no fuso local. */
+/**
+ * Fim de um compromisso a partir dos horários digitados. Terminar “antes” de começar (22:00 → 02:00) é
+ * terminar no dia seguinte; `days` preserva compromissos que já ocupavam mais de um dia.
+ */
+export function eventEndFrom(date: string, start: string, end: string, tz: string = DEFAULT_TZ, days = 0): Date {
+  const day = addDaysLocal(parseLocalDateKey(date), days || (end < start ? 1 : 0));
+  return localIsoToUtc(`${localDateKey(day)}T${end}`, tz).date;
+}
+
 export function toLocalIso(date: Date | string, tz: string = DEFAULT_TZ): string {
   const p = zonedParts(new Date(date), tz);
   const pad = (n: number) => String(n).padStart(2, '0');

@@ -54,7 +54,9 @@ function occursOn(rule: Rule, anchor: LocalDate, d: LocalDate): boolean {
     }
     case 'MONTHLY': {
       const months = (d.year - anchor.year) * 12 + (d.month - anchor.month);
-      return d.day === anchor.day && months % rule.interval === 0;
+      // Dias 29–31 caem no último dia dos meses mais curtos, em vez de pular o mês.
+      const lastDay = new Date(Date.UTC(d.year, d.month, 0)).getUTCDate();
+      return d.day === Math.min(anchor.day, lastDay) && months % rule.interval === 0;
     }
   }
 }

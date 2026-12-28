@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Mic, Sparkles, CheckSquare, NotebookPen, Lightbulb, CalendarPlus } from 'lucide-react';
 import { useJarvis } from '@/lib/jarvis.tsx';
 import { Button, Dialog, Textarea } from '@/components/ui/index.tsx';
-import { listenOnce, voiceSupport } from '@/lib/voice.ts';
+import { voiceSupport, type ListenHandle } from '@/lib/voice.ts';
 import { cn } from '@/lib/cn.ts';
 import type { AgentOutput } from '@/core/agent/agent.ts';
 
@@ -17,17 +17,23 @@ const KINDS: { v: Kind; label: string; icon: typeof Sparkles }[] = [
 
 /** Caixa de entrada universal: registre qualquer coisa em segundos. */
 export function QuickCapture() {
-  const { captureOpen, setCaptureOpen, send, busy, confirmProposal, cancelProposal, capturePrefill } = useJarvis();
+  const { captureOpen, setCaptureOpen, send, busy, confirmProposal, cancelProposal, capturePrefill, dictate, toast } = useJarvis();
   const [text, setText] = useState('');
   const [kind, setKind] = useState<Kind>('auto');
   const [result, setResult] = useState<AgentOutput | null>(null);
   const [rec, setRec] = useState(false);
+  const listening = useRef<ListenHandle | null>(null);
+  const closing = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (captureOpen) {
-      setResult(null);
-      setText(capturePrefill);
-    }
+    if (!captureOpen) return;
+    setResult(null);
+    setText(capturePrefill);
+    // Ao fechar: solta o microfone e cancela o fechamento automático, que fecharia uma captura nova.
+    return () => {
+      window.clearTimeout(closing.current);
+      listening.current?.abort();
+    };
   }, [captureOpen, capturePrefill]);
 
   const submit = async () => {
@@ -38,18 +44,24 @@ export function QuickCapture() {
     setResult(out);
     if (out && !out.proposal && !out.state.pending && out.actions.every((a) => a.ok) && out.actions.length) {
       setText('');
-      window.setTimeout(() => setCaptureOpen(false), 1600);
+      closing.current = window.setTimeout(() => setCaptureOpen(false), 1600);
     }
   };
 
-  const dictate = async () => {
+  const toggleDictation = async () => {
+    if (listening.current) return listening.current.stop();
+    // Continua de onde o texto parou, em vez de apagar o que já foi escrito.
+    const before = text.trim();
+    const join = (said: string) => [before, said].filter(Boolean).join(' ');
     setRec(true);
     try {
-      const said = await listenOnce({ onInterim: setText }).result;
-      if (said) setText(said);
-    } catch {
-      /* erro já tratado pelo navegador */
+      listening.current = dictate((t) => setText(join(t)));
+      const said = await listening.current.result;
+      if (said) setText(join(said));
+    } catch (e) {
+      toast({ title: 'Microfone', body: e instanceof Error ? e.message : String(e), tone: 'error' });
     } finally {
+      listening.current = null;
       setRec(false);
     }
   };
@@ -86,7 +98,7 @@ export function QuickCapture() {
                 ))}
               </ul>
               <div className="mt-3 flex gap-2">
-                <Button size="sm" loading={busy} onClick={async () => { await confirmProposal(); setCaptureOpen(false); }}>
+                <Button size="sm" loading={busy} onClick={async () => { const out = await confirmProposal(); if (out?.error || !out) return out && setResult(out); setCaptureOpen(false); }}>
                   Confirmar e salvar
                 </Button>
                 <Button size="sm" variant="outline" onClick={async () => { await cancelProposal(); setResult(null); }}>
@@ -98,9 +110,9 @@ export function QuickCapture() {
         </div>
       )}
       <div className="mt-4 flex items-center justify-between gap-2">
-        {voiceSupport.recognition() ? (
-          <Button variant="soft" onClick={dictate} disabled={rec}>
-            <Mic className="h-4 w-4" /> {rec ? 'Ouvindo…' : 'Ditar'}
+        {voiceSupport.recognition() || voiceSupport.recorder() ? (
+          <Button variant="soft" onClick={toggleDictation} aria-pressed={rec}>
+            <Mic className={cn('h-4 w-4', rec && 'animate-pulse')} /> {rec ? 'Ouvindo… toque para parar' : 'Ditar'}
           </Button>
         ) : (
           <span />

@@ -3,7 +3,7 @@
  * Tudo roda no navegador, com permissão explícita do microfone. Nada é gravado em segundo plano.
  */
 import { supabase } from './supabase.ts';
-import { toSpeakable } from '@/core/speech.ts';
+import { joinTranscript, toSpeakable } from '@/core/speech.ts';
 
 export { toSpeakable };
 
@@ -20,6 +20,28 @@ export const voiceSupport = {
   recorder: () => typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia),
   tts: () => typeof window !== 'undefined' && 'speechSynthesis' in window,
 };
+
+/**
+ * No celular o sistema entrega o microfone a um único consumidor por vez: abrir o medidor de volume
+ * junto com o reconhecimento de voz deixa um dos dois sem áudio.
+ */
+const exclusiveMic = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+/** Anima o núcleo pelo ritmo da fala reconhecida, sem abrir o microfone de novo. */
+function simulatedLevel(onLevel: (v: number) => void) {
+  let level = 0.15;
+  const id = window.setInterval(() => {
+    level = Math.max(0.15, level * 0.85);
+    onLevel(level);
+  }, 80);
+  return {
+    pulse: () => { level = 0.75; },
+    close: () => {
+      window.clearInterval(id);
+      onLevel(0);
+    },
+  };
+}
 
 /** Medidor de volume do microfone para animar o núcleo. */
 export async function openMicLevel(onLevel: (v: number) => void): Promise<() => void> {
@@ -74,24 +96,22 @@ export function listenOnce(opts: { lang?: string; onInterim?: (t: string) => voi
   rec.interimResults = true;
   rec.continuous = false;
   rec.maxAlternatives = 1;
-  let closeMeter: (() => void) | null = null;
+  const simulated = opts.onLevel && exclusiveMic() ? simulatedLevel(opts.onLevel) : null;
+  let closeMeter: (() => void) | null = simulated?.close ?? null;
   let finished = false;
   const finishMeter = () => {
     finished = true;
     closeMeter?.();
     closeMeter = null;
   };
-  let finalText = '';
+  let heard = { final: '', interim: '' };
   let aborted = false;
   const result = new Promise<string>((resolve, reject) => {
+    rec.onspeechstart = () => simulated?.pulse();
     rec.onresult = (e: any) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
-        else interim += r[0].transcript;
-      }
-      opts.onInterim?.((finalText + interim).trim());
+      heard = joinTranscript(Array.from(e.results as ArrayLike<any>, (r) => ({ transcript: r[0].transcript, isFinal: r.isFinal })));
+      simulated?.pulse();
+      opts.onInterim?.(heard.interim);
     };
     rec.onerror = (e: any) => {
       finishMeter();
@@ -100,17 +120,19 @@ export function listenOnce(opts: { lang?: string; onInterim?: (t: string) => voi
     };
     rec.onend = () => {
       finishMeter();
-      resolve(aborted ? '' : finalText.trim());
+      // Alguns aparelhos encerram sem marcar o trecho como final: o que foi ouvido não se perde.
+      resolve(aborted ? '' : heard.final || heard.interim);
     };
   });
 
   try {
     rec.start();
-    if (opts.onLevel) openMicLevel(opts.onLevel).then((close) => {
+    if (opts.onLevel && !simulated) openMicLevel(opts.onLevel).then((close) => {
       if (finished) close();
       else closeMeter = close;
     }).catch(() => {});
   } catch (e) {
+    finishMeter();
     return { result: Promise.reject(e), stop() {}, abort() {} };
   }
   return {
@@ -203,11 +225,32 @@ export const PREMIUM_VOICE = 'premium:jarvis';
 let premiumOff = false; // desliga a tentativa premium nesta sessão se o servidor não estiver configurado
 let speechController: AbortController | null = null;
 
+/** Um só elemento de áudio, reaproveitado: no iPhone só toca o que já foi liberado por um toque do usuário. */
+let player: HTMLAudioElement | null = null;
+let primed = false;
+const SILENCE = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+
+/**
+ * Libera a saída de som. Precisa ser chamada DENTRO de um toque (microfone, “ouvir”, “testar voz”):
+ * a resposta chega segundos depois, quando o iPhone já não aceita iniciar áudio por conta própria.
+ */
+export function primeSpeech() {
+  if (primed || !exclusiveMic()) return;
+  primed = true;
+  if (premiumVoiceAvailable()) {
+    player ??= new Audio();
+    player.src = SILENCE;
+    player.play().catch(() => { primed = false; });
+  }
+  if (voiceSupport.tts()) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+}
+
 export const premiumVoiceAvailable = () => Boolean(supabase) && !premiumOff;
 
 /** Fala com a voz premium quando escolhida (ou automática no Modo Nuvem); cai para a voz do navegador em falhas. */
 export async function speak(text: string, opts: { rate?: number; voice?: string | null; onBoundary?: () => void } = {}): Promise<void> {
   stopSpeaking();
+  primeSpeech();
   const controller = new AbortController();
   speechController = controller;
   try {
@@ -227,16 +270,21 @@ async function speakPremium(text: string, opts: { rate?: number; onBoundary?: ()
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token || signal.aborted) return false;
+  // Rede lenta: desiste em 12 s e usa a voz do navegador, em vez de ficar em silêncio.
+  const net = new AbortController();
+  const cancelNet = () => net.abort();
+  signal.addEventListener('abort', cancelNet, { once: true });
+  const timer = setTimeout(cancelNet, 12_000);
   const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/tts`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, apikey: String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''), 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: toSpeakable(text), speed: opts.rate ?? 1 }),
-    signal,
-  });
+    signal: net.signal,
+  }).finally(() => clearTimeout(timer));
   if (res.status === 503) premiumOff = true;
   if (!res.ok || !res.body) return false;
 
-  const audio = new Audio();
+  const audio = (player ??= new Audio());
   let url: string;
   // Streaming: começa a tocar com os primeiros pedaços (Chrome/Edge/Android). Safari recebe o arquivo inteiro.
   if (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/mpeg')) {
@@ -298,7 +346,13 @@ function speakBrowser(text: string, opts: { rate?: number; voice?: string | null
   const v = voices.find((x) => x.name === opts.voice) ?? voices.find((x) => /pt-BR/i.test(x.lang) && /(google|natural|neural|francisca|antonio)/i.test(x.name)) ?? voices[0];
   if (v) u.voice = v;
   return new Promise((resolve) => {
+    // Alguns navegadores não avisam o fim da fala; sem esta conferência o núcleo ficaria “falando” para sempre.
+    const started = Date.now();
+    const watchdog = setInterval(() => {
+      if (Date.now() - started > 3000 && !speechSynthesis.speaking && !speechSynthesis.pending) complete();
+    }, 1000);
     const complete = () => {
+      clearInterval(watchdog);
       signal.removeEventListener('abort', cancel);
       u.onend = u.onerror = u.onboundary = null;
       resolve();
@@ -330,6 +384,9 @@ export class WakeWordListener {
   private rec: SR | null = null;
   private running = false;
   private paused = false;
+  private startedAt = 0;
+  private quickEnds = 0;
+  private restart: ReturnType<typeof setTimeout> | undefined;
   constructor(private onWake: (rest: string) => void, private onState?: (active: boolean) => void) {}
 
   get supported() {
@@ -355,13 +412,11 @@ export class WakeWordListener {
       }
     };
     rec.onend = () => {
-      if (this.running && !this.paused && document.visibilityState === 'visible') {
-        try {
-          rec.start();
-        } catch {
-          /* já iniciado */
-        }
-      } else this.onState?.(false);
+      if (!this.running || this.paused || document.visibilityState !== 'visible') return this.onState?.(false);
+      // Encerramentos seguidos (sem rede, microfone ocupado) esperam cada vez mais: poupa bateria e bipes.
+      this.quickEnds = Date.now() - this.startedAt < 2000 ? this.quickEnds + 1 : 0;
+      clearTimeout(this.restart);
+      this.restart = setTimeout(() => this.begin(), Math.min(30_000, 300 * 2 ** this.quickEnds));
     };
     rec.onerror = (e: any) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
@@ -369,13 +424,19 @@ export class WakeWordListener {
       }
     };
     this.rec = rec;
+    this.begin();
+    document.addEventListener('visibilitychange', this.onVisibility);
+  }
+
+  private begin() {
+    if (!this.running || this.paused || document.visibilityState !== 'visible') return;
     try {
-      rec.start();
+      this.rec?.start();
+      this.startedAt = Date.now();
       this.onState?.(true);
     } catch {
-      /* ignore */
+      /* já iniciado: o encerramento em curso agenda a volta */
     }
-    document.addEventListener('visibilitychange', this.onVisibility);
   }
 
   private onVisibility = () => {
@@ -385,6 +446,7 @@ export class WakeWordListener {
 
   pause() {
     this.paused = true;
+    clearTimeout(this.restart);
     this.rec?.stop();
     this.onState?.(false);
   }
@@ -392,17 +454,14 @@ export class WakeWordListener {
   resume() {
     if (!this.running) return;
     this.paused = false;
-    try {
-      this.rec?.start();
-      this.onState?.(true);
-    } catch {
-      /* ignore */
-    }
+    this.quickEnds = 0;
+    this.begin();
   }
 
   stop() {
     this.running = false;
     this.paused = false;
+    clearTimeout(this.restart);
     this.rec?.abort();
     this.rec = null;
     this.onState?.(false);

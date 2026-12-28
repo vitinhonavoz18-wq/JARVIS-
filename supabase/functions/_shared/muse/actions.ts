@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { completeTaskById, textToHtml } from '../../../../src/core/agent/tools.ts';
+import { cancelReminders, completeTaskById, moveReminders, textToHtml } from '../../../../src/core/agent/tools.ts';
 import type { Task } from '../../../../src/core/types.ts';
 import { localDateKey, localDateOf } from '../../../../src/core/time.ts';
 import { makeToolContext } from './ctx.ts';
@@ -111,7 +111,13 @@ async function tasksUpdate(pc: PlanCtx, i: Row, p: Record<string, string>): Prom
   return {
     action: 'tasks.update', summary: `Alterar tarefa “${t.title}” (${Object.keys(i).join(', ')})`, entityType: 'task', entityId: p.id, before, preview: { ...before, ...set },
     destructive: false, undo: [{ op: 'update', table: 'tasks', id: p.id, set: before }],
-    apply: async () => ({ entityId: p.id, after: stripOwner(await updateOwned(pc.db, 'tasks', p.id, pc.userId, set)) }),
+    apply: async () => {
+      const row = await updateOwned(pc.db, 'tasks', p.id, pc.userId, set);
+      const ctx = await makeToolContext(pc.db, pc.userId, pc.now);
+      if (row.status === 'cancelled') await cancelReminders(ctx, p.id);
+      else if ('due_at' in set || 'all_day' in set) await moveReminders(ctx, p.id, { at: t.due_at as string | null, allDay: Boolean(t.all_day) }, { at: row.due_at as string | null, allDay: Boolean(row.all_day) });
+      return { entityId: p.id, after: stripOwner(row) };
+    },
   };
 }
 
@@ -138,6 +144,7 @@ async function tasksDelete(pc: PlanCtx, _i: Row, p: Record<string, string>): Pro
     preview: { deleted: true }, destructive: true, undo: [restore('tasks', p.id)],
     apply: async () => {
       await updateOwned(pc.db, 'tasks', p.id, pc.userId, { deleted_at: pc.now.toISOString() });
+      await cancelReminders(await makeToolContext(pc.db, pc.userId, pc.now), p.id);
       return { entityId: p.id, after: { deleted: true } };
     },
   };
@@ -195,6 +202,7 @@ async function eventsDelete(pc: PlanCtx, _i: Row, p: Record<string, string>): Pr
     preview: { deleted: true }, destructive: true, undo: [restore('calendar_events', p.id)],
     apply: async () => {
       await updateOwned(pc.db, 'calendar_events', p.id, pc.userId, { deleted_at: pc.now.toISOString() });
+      await cancelReminders(await makeToolContext(pc.db, pc.userId, pc.now), p.id);
       return { entityId: p.id, after: { deleted: true } };
     },
   };

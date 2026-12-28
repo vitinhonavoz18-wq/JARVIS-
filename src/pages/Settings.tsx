@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { User, Mic, Bell, Brain, Sparkles, Plug, History, Database, LogOut, Download, Trash2, ShieldCheck, Volume2 } from 'lucide-react';
 import { useApp, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import type { TableName, UserPreferences } from '@/core/types.ts';
 import { PREMIUM_VOICE, ptVoices, speak, voiceSupport } from '@/lib/voice.ts';
 import { enablePush, notificationSupport, permissionState, disablePush } from '@/lib/notifications.ts';
@@ -44,6 +44,7 @@ export default function Settings() {
   const app = useApp();
   const { prefs, updatePrefs } = app;
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [perm, setPerm] = useState(permissionState());
   const logs = useRows('ai_action_logs', { order: [{ field: 'created_at', asc: false }], limit: 30 });
@@ -135,8 +136,8 @@ export default function Settings() {
             {app.mode === 'cloud' && <Badge>{devices.data?.length ?? 0} aparelho(s) registrados</Badge>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={async () => { const r = await enablePush(app.repo); setPerm(permissionState()); if (r.ok) await set({ push_enabled: true }); await consent('push', r.ok); toast({ title: r.ok ? 'Notificações' : 'Atenção', body: r.message, tone: r.ok ? 'success' : 'error' }); }}>Ativar notificações</Button>
-            {prefs.push_enabled && <Button size="sm" variant="ghost" onClick={async () => { await disablePush(app.repo); await set({ push_enabled: false }); }}>Desativar push neste aparelho</Button>}
+            <Button size="sm" onClick={() => attempt(async () => { const r = await enablePush(app.repo); setPerm(permissionState()); if (r.ok) await set({ push_enabled: true }); await consent('push', r.ok); toast({ title: r.ok ? 'Notificações' : 'Atenção', body: r.message, tone: r.ok ? 'success' : 'error' }); }, 'Não foi possível ativar as notificações neste aparelho')}>Ativar notificações</Button>
+            {prefs.push_enabled && <Button size="sm" variant="ghost" onClick={() => attempt(async () => { await disablePush(app.repo); await set({ push_enabled: false }); }, 'Não foi possível desativar')}>Desativar push neste aparelho</Button>}
             <Button size="sm" variant="outline" onClick={testReminder}>Enviar lembrete de teste (2 min)</Button>
           </div>
           {app.mode === 'local' && <p className="text-xs text-warn">No Modo Local, os avisos aparecem apenas com o app aberto. Para receber com o app fechado, conecte o Supabase (veja o README).</p>}

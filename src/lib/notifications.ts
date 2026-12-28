@@ -7,6 +7,7 @@
 import { Capacitor } from '@capacitor/core';
 import type { Repo } from '@/core/data/repo.ts';
 import type { Reminder } from '@/core/types.ts';
+import { scheduleNextEventReminder } from '@/core/agent/reminders.ts';
 import { supabase } from './supabase.ts';
 
 const VAPID = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
@@ -137,7 +138,7 @@ function hashId(uuid: string) {
 export async function showSystemNotification(r: Pick<Reminder, 'id' | 'title' | 'body'>) {
   if (permissionState() !== 'granted') return false;
   const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
-  const opts: NotificationOptions = { body: r.body ?? 'Lembrete do JARVIS', tag: r.id, icon: '/icon.svg', badge: '/icon.svg', data: { url: '/' } };
+  const opts: NotificationOptions = { body: r.body ?? 'Lembrete do JARVIS', tag: r.id, icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', data: { url: '/' } };
   if (reg) await reg.showNotification(r.title, opts);
   else new Notification(r.title, opts);
   return true;
@@ -161,7 +162,7 @@ function markSeen(ids: string[]) {
  * Verificador interno (app aberto). No Modo Local ele é responsável por marcar o lembrete como enviado.
  * Na nuvem, quem marca é o servidor; aqui só exibimos o aviso na tela.
  */
-export function startInAppReminderLoop(repo: Repo, onDue: (r: Reminder) => void): () => void {
+export function startInAppReminderLoop(repo: Repo, tz: string, onDue: (r: Reminder) => void): () => void {
   let stopped = false;
   let checking = false;
   const check = async () => {
@@ -183,12 +184,16 @@ export function startInAppReminderLoop(repo: Repo, onDue: (r: Reminder) => void)
           // O aviso no app já foi exibido, mesmo se o sistema bloquear a notificação.
           await showSystemNotification(r).catch((error) => console.warn('Notificação do sistema indisponível', error));
           await repo.table('reminders').update(r.id, { status: 'sent', sent_at: now.toISOString() });
+          await scheduleNextEventReminder(repo, r, now, tz);
         }
       }
       if (repo.mode === 'local') {
         // Lembretes antigos (app fechado por muito tempo) ficam registrados como perdidos.
         const stale = await repo.table('reminders').list({ eq: { status: 'pending' }, lt: { remind_at: new Date(now.getTime() - 6 * 3600_000).toISOString() } });
-        for (const r of stale) await repo.table('reminders').update(r.id, { status: 'failed', last_error: 'App fechado no horário (Modo Local não envia push).' });
+        for (const r of stale) {
+          await repo.table('reminders').update(r.id, { status: 'failed', last_error: 'App fechado no horário (Modo Local não envia push).' });
+          await scheduleNextEventReminder(repo, r, now, tz);
+        }
       }
       markSeen(fresh.map((r) => r.id));
     } catch (e) {

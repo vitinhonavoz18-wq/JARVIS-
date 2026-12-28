@@ -9,9 +9,10 @@ import type {
 import { PRIORITY_LABEL } from '../types.ts';
 import {
   addDaysLocal, dayRangeUtc, formatRelativeDay, formatTimeSpoken, formatWhen, localDateKey, localDateOf,
-  localIsoToUtc, parseLocalDateKey, toLocalIso, zonedParts, zonedToUtc, formatDuration, greetingFor,
+  localIsoToUtc, parseLocalDateKey, toLocalIso, zonedParts, zonedToUtc, formatDuration, greetingFor, type LocalDate as LocalDay,
 } from '../time.ts';
-import { describeRule, nextOccurrence } from './recurrence.ts';
+import { describeRule, nextOccurrence, parseRule } from './recurrence.ts';
+import { minutesBeforeOccurrence, nextEventReminder } from './reminders.ts';
 import {
   daySnapshot, eventInstances, focusMinutesInRange, focusSeconds as focusSecondsOf, loadEventsInRange, overdueTasks, routineProgress, sortTasksSmart,
   weekBounds,
@@ -200,6 +201,7 @@ async function createReminder(
   title: string,
   at: Date,
   body?: string,
+  minutesBefore?: number,
 ): Promise<Reminder | null> {
   const t = ctx.repo.table('reminders');
   const iso = at.toISOString();
@@ -207,6 +209,9 @@ async function createReminder(
     const dup = await t.list({ eq: { entity_id: entity.id, remind_at: iso, status: 'pending' } });
     if (dup.length) return dup[0];
   }
+  // Compromisso recorrente: guarda a antecedência para o aviso se repetir em todas as ocorrências.
+  const event = entity.type === 'event' && entity.id ? await ctx.repo.table('calendar_events').get(entity.id) : null;
+  const minutes = event?.recurrence ? minutesBefore ?? minutesBeforeOccurrence(event, at, ctx.tz) : null;
   return t.insert({
     entity_type: entity.type,
     entity_id: entity.id,
@@ -215,23 +220,45 @@ async function createReminder(
     remind_at: iso,
     status: 'pending',
     attempts: 0,
+    ...(minutes !== null ? { minutes_before: minutes } : {}),
   });
 }
 
-async function cancelReminders(ctx: ToolContext, entityId: string) {
+export async function cancelReminders(ctx: ToolContext, entityId: string) {
   const t = ctx.repo.table('reminders');
   const rows = await t.list({ eq: { entity_id: entityId, status: 'pending' } });
   await Promise.all(rows.map((r) => t.update(r.id, { status: 'cancelled' })));
 }
 
-/** Move lembretes pendentes junto com o item (mantém a antecedência). */
-async function shiftReminders(ctx: ToolContext, entityId: string, deltaMs: number) {
-  if (!deltaMs) return;
+/** Troca os avisos de um compromisso por um único, com a antecedência escolhida. Devolve o horário, ou null se já passou. */
+export async function setEventReminder(ctx: ToolContext, ev: CalendarEvent, minutes: number): Promise<Date | null> {
+  const single = new Date(new Date(ev.start_at).getTime() - minutes * 60_000);
+  const at = ev.recurrence ? nextEventReminder(ev, minutes, ctx.now, ctx.tz) : single > ctx.now ? single : null;
+  await cancelReminders(ctx, ev.id);
+  if (at) await createReminder(ctx, { type: 'event', id: ev.id }, ev.title, at, `Às ${formatTimeSpoken(ev.start_at, ctx.tz)}`, minutes);
+  return at;
+}
+
+interface When { at: string | null; allDay: boolean }
+
+/**
+ * Mantém os lembretes pendentes coerentes com a nova data do item, preservando a antecedência.
+ * Sem data, ou com o novo aviso já no passado, o lembrete é cancelado.
+ */
+export async function moveReminders(ctx: ToolContext, entityId: string, from: When, to: When) {
+  if (!to.at) return cancelReminders(ctx, entityId);
+  if (!from.at) return;
+  const dayStart = (iso: string) => dayRangeUtc(localDateOf(new Date(iso), ctx.tz), ctx.tz).start.getTime();
+  // Ao trocar entre “dia inteiro” e horário marcado, só a mudança de dia desloca o aviso.
+  const delta = from.allDay !== to.allDay ? dayStart(to.at) - dayStart(from.at) : new Date(to.at).getTime() - new Date(from.at).getTime();
+  if (!delta) return;
   const t = ctx.repo.table('reminders');
-  const rows = await t.list({ eq: { entity_id: entityId, status: 'pending' } });
-  await Promise.all(
-    rows.map((r) => t.update(r.id, { remind_at: new Date(new Date(r.remind_at).getTime() + deltaMs).toISOString() })),
-  );
+  const rows = await t.list({ eq: { entity_id: entityId, status: 'pending' }, order: [{ field: 'remind_at', asc: delta < 0 }] });
+  // Em ordem: dois avisos do mesmo item nunca passam pelo mesmo horário (índice único no banco).
+  for (const r of rows) {
+    const next = new Date(new Date(r.remind_at).getTime() + delta);
+    await t.update(r.id, next > ctx.now ? { remind_at: next.toISOString() } : { status: 'cancelled' });
+  }
 }
 
 function reminderPhrase(ctx: ToolContext, at: Date, due: Date) {
@@ -239,7 +266,7 @@ function reminderPhrase(ctx: ToolContext, at: Date, due: Date) {
   return sameDay ? `às ${formatTimeSpoken(at, ctx.tz)}` : fmtWhen(ctx, at.toISOString());
 }
 
-function applyDateTime(ctx: ToolContext, base: Date | null, newDate?: string, newTime?: string): { date: Date; allDay: boolean } | null {
+function applyDateTime(ctx: ToolContext, base: Date | null, baseAllDay: boolean, newDate?: string, newTime?: string): { date: Date; allDay: boolean } | null {
   if (!newDate && !newTime) return null;
   const b = base ? zonedParts(base, ctx.tz) : null;
   const today = localDateOf(ctx.now, ctx.tz);
@@ -248,7 +275,7 @@ function applyDateTime(ctx: ToolContext, base: Date | null, newDate?: string, ne
     const [h, m] = newTime.split(':').map(Number);
     return { date: zonedToUtc(d.year, d.month, d.day, h, m, ctx.tz), allDay: false };
   }
-  if (b) return { date: zonedToUtc(d.year, d.month, d.day, b.hour, b.minute, ctx.tz), allDay: false };
+  if (b && !baseAllDay) return { date: zonedToUtc(d.year, d.month, d.day, b.hour, b.minute, ctx.tz), allDay: false };
   return { date: zonedToUtc(d.year, d.month, d.day, 0, 0, ctx.tz), allDay: true };
 }
 
@@ -368,33 +395,50 @@ const updateTask = tool({
     if (i.category !== undefined) patch.category = i.category;
     if (i.notes !== undefined) patch.notes = i.notes;
     if (i.recurrence !== undefined) patch.recurrence = i.recurrence;
-    if (i.status) {
+    const completing = i.status === 'done' && task.status !== 'done';
+    if (i.status && i.status !== 'done') {
       patch.status = i.status;
-      patch.completed_at = i.status === 'done' ? ctx.now.toISOString() : null;
+      patch.completed_at = null;
     }
     if (i.project) patch.project_id = (await resolveProject(ctx, i.project))?.id ?? null;
     if (i.due !== undefined) {
       const due = i.due ? localIsoToUtc(i.due, ctx.tz) : null;
       patch.due_at = due?.date.toISOString() ?? null;
       patch.all_day = due?.allDay ?? false;
-      if (task.due_at && patch.due_at) await shiftReminders(ctx, task.id, new Date(patch.due_at).getTime() - new Date(task.due_at).getTime());
     }
-    const row = await ctx.repo.table('tasks').update(task.id, patch);
+    const row = Object.keys(patch).length ? await ctx.repo.table('tasks').update(task.id, patch) : task;
+    if (i.due !== undefined) await moveReminders(ctx, task.id, { at: task.due_at, allDay: task.all_day }, { at: row.due_at, allDay: row.all_day });
+    if (row.status === 'cancelled') await cancelReminders(ctx, task.id);
+    // Concluir por aqui segue o mesmo caminho do botão: cancela avisos e gera a próxima ocorrência.
+    if (completing) return completeTaskById(ctx, row);
     return { ok: true, message: `Tarefa “${row.title}” atualizada.`, data: row, link: `/tarefas?id=${row.id}` };
   },
 });
+
+/** Data-base da série. No fim do mês usa a primeira tarefa, para 31/01 → 28/02 não virar “todo dia 28”. */
+async function seriesAnchor(ctx: ToolContext, task: Task, due: LocalDay): Promise<LocalDay> {
+  const endOfMonth = addDaysLocal(due, 1).day === 1;
+  if (!endOfMonth || !task.series_id || task.series_id === task.id || parseRule(task.recurrence)?.freq !== 'MONTHLY') return due;
+  const root = await ctx.repo.table('tasks').get(task.series_id);
+  const first = root?.due_at ? localDateOf(new Date(root.due_at), ctx.tz) : due;
+  return first.day > due.day ? first : due;
+}
 
 export async function completeTaskById(ctx: ToolContext, task: Task): Promise<ToolResult> {
   const t = ctx.repo.table('tasks');
   if (task.status === 'done') return { ok: true, message: `“${task.title}” já estava concluída.`, data: task };
   const row = await t.update(task.id, { status: 'done', completed_at: ctx.now.toISOString() });
+  const alerts = await ctx.repo.table('reminders').list({ eq: { entity_id: task.id }, in: { status: ['pending', 'processing', 'sent'] } });
   await cancelReminders(ctx, task.id);
   let msg = `Tarefa “${row.title}” concluída.`;
   if (task.recurrence && task.due_at) {
     const due = new Date(task.due_at);
     const p = zonedParts(due, ctx.tz);
-    const anchorDate = localDateOf(due, ctx.tz);
-    const next = nextOccurrence(task.recurrence, anchorDate, anchorDate);
+    const dueDate = localDateOf(due, ctx.tz);
+    const yesterday = addDaysLocal(localDateOf(ctx.now, ctx.tz), -1);
+    // Tarefa atrasada: a próxima ocorrência é a de hoje em diante, nunca uma data já vencida.
+    const after = localDateKey(dueDate) > localDateKey(yesterday) ? dueDate : yesterday;
+    const next = nextOccurrence(task.recurrence, await seriesAnchor(ctx, task, dueDate), after);
     if (next) {
       const nextDue = task.all_day ? zonedToUtc(next.year, next.month, next.day, 0, 0, ctx.tz) : zonedToUtc(next.year, next.month, next.day, p.hour, p.minute, ctx.tz);
       const seriesId = task.series_id ?? task.id;
@@ -405,10 +449,11 @@ export async function completeTaskById(ctx: ToolContext, task: Task): Promise<To
           project_id: task.project_id, recurrence: task.recurrence, series_id: seriesId, all_day: task.all_day,
           due_at: nextDue.toISOString(), status: 'todo', source: task.source,
         });
-        // Replica o lembrete com a mesma antecedência.
-        const old = await ctx.repo.table('reminders').list({ eq: { entity_id: task.id } });
-        const offset = old.length ? due.getTime() - new Date(old[0].remind_at).getTime() : null;
-        if (offset !== null && offset >= 0) await createReminder(ctx, { type: 'task', id: nextTask.id }, nextTask.title, new Date(nextDue.getTime() - offset));
+        // Replica os lembretes com a mesma antecedência.
+        for (const offset of new Set(alerts.map((r) => due.getTime() - new Date(r.remind_at).getTime()))) {
+          const at = new Date(nextDue.getTime() - offset);
+          if (offset >= 0 && at > ctx.now) await createReminder(ctx, { type: 'task', id: nextTask.id }, nextTask.title, at, task.all_day ? undefined : `Às ${formatTimeSpoken(nextDue, ctx.tz)}`);
+        }
         msg += ` Próxima ocorrência: ${fmtWhen(ctx, nextTask.due_at!, nextTask.all_day)}.`;
       }
     }
@@ -508,10 +553,10 @@ const rescheduleTask = tool({
   async run(ctx, i) {
     const task = await resolveTask(ctx, i.task_id, i.match);
     if (typeof task === 'string') return { ok: false, message: task };
-    const next = applyDateTime(ctx, task.due_at ? new Date(task.due_at) : null, i.new_date, i.new_time);
+    const next = applyDateTime(ctx, task.due_at ? new Date(task.due_at) : null, task.all_day, i.new_date, i.new_time);
     if (!next) return { ok: false, message: 'Para quando devo mover a tarefa?' };
-    if (task.due_at) await shiftReminders(ctx, task.id, next.date.getTime() - new Date(task.due_at).getTime());
     const row = await ctx.repo.table('tasks').update(task.id, { due_at: next.date.toISOString(), all_day: next.allDay });
+    await moveReminders(ctx, task.id, { at: task.due_at, allDay: task.all_day }, { at: row.due_at, allDay: row.all_day });
     return { ok: true, message: `“${row.title}” remarcada para ${fmtWhen(ctx, row.due_at!, row.all_day)}.`, data: row, link: `/tarefas?id=${row.id}` };
   },
 });
@@ -744,36 +789,48 @@ const updateEvent = tool({
     if (typeof ev === 'string') return { ok: false, message: ev };
     const t = ctx.repo.table('calendar_events');
     const oldStart = new Date(ev.start_at);
-    const dur = i.duration_minutes ? i.duration_minutes * 60000 : new Date(ev.end_at).getTime() - oldStart.getTime();
+    // Um compromisso de dia inteiro que ganha horário passa a durar 1 hora, não 24.
+    const durationFor = (allDay: boolean) =>
+      i.duration_minutes ? i.duration_minutes * 60000 : ev.all_day && !allDay ? 3_600_000 : new Date(ev.end_at).getTime() - oldStart.getTime();
 
     // Alterar apenas uma ocorrência de uma série: cria exceção + evento avulso.
     if (ev.recurrence && i.scope === 'single' && i.match?.date) {
       const p = zonedParts(oldStart, ctx.tz);
       const occ = parseLocalDateKey(i.match.date);
       const base = zonedToUtc(occ.year, occ.month, occ.day, p.hour, p.minute, ctx.tz);
-      const moved = applyDateTime(ctx, base, i.new_date, i.new_time) ?? { date: base, allDay: ev.all_day };
+      const moved = applyDateTime(ctx, base, ev.all_day, i.new_date, i.new_time) ?? { date: base, allDay: ev.all_day };
       await t.update(ev.id, { recurrence_exdates: [...(ev.recurrence_exdates ?? []), i.match.date] });
       const row = await t.insert({
         title: i.title ?? ev.title, description: i.description ?? ev.description, location: i.location ?? ev.location,
-        participants: ev.participants, start_at: moved.date.toISOString(), end_at: new Date(moved.date.getTime() + dur).toISOString(),
-        all_day: ev.all_day, series_id: ev.id, project_id: ev.project_id, source: ctx.source,
+        participants: ev.participants, start_at: moved.date.toISOString(), end_at: new Date(moved.date.getTime() + durationFor(moved.allDay)).toISOString(),
+        all_day: moved.allDay, series_id: ev.id, project_id: ev.project_id, source: ctx.source,
       });
-      return { ok: true, message: `Somente a ocorrência de ${formatRelativeDay(base, ctx.now, ctx.tz)} foi alterada: “${row.title}” agora ${fmtWhen(ctx, row.start_at)}.`, data: row, link: `/agenda?id=${row.id}` };
+      // O aviso desta data acompanha o novo horário; o da série segue para a próxima ocorrência.
+      const series = await t.get(ev.id);
+      for (const r of await ctx.repo.table('reminders').list({ eq: { entity_id: ev.id, status: 'pending' } })) {
+        const minutes = r.minutes_before ?? minutesBeforeOccurrence(ev, new Date(r.remind_at), ctx.tz);
+        if (minutes === null || new Date(r.remind_at).getTime() + minutes * 60000 !== base.getTime()) continue;
+        const at = new Date(moved.date.getTime() - minutes * 60000);
+        if (at > ctx.now) await createReminder(ctx, { type: 'event', id: row.id }, row.title, at, r.body ?? undefined);
+        const next = series && nextEventReminder(series, minutes, new Date(r.remind_at), ctx.tz);
+        await ctx.repo.table('reminders').update(r.id, next ? { remind_at: next.toISOString() } : { status: 'cancelled' });
+      }
+      return { ok: true, message: `Somente a ocorrência de ${formatRelativeDay(base, ctx.now, ctx.tz)} foi alterada: “${row.title}” agora ${fmtWhen(ctx, row.start_at, row.all_day)}.`, data: row, link: `/agenda?id=${row.id}` };
     }
 
     const patch: Partial<CalendarEvent> = {};
     if (i.title) patch.title = i.title;
     if (i.location !== undefined) patch.location = i.location;
     if (i.description !== undefined) patch.description = i.description;
-    const moved = applyDateTime(ctx, oldStart, i.new_date, i.new_time);
+    const moved = applyDateTime(ctx, oldStart, ev.all_day, i.new_date, i.new_time);
     const newStart = moved?.date ?? oldStart;
     if (moved || i.duration_minutes) {
       patch.start_at = newStart.toISOString();
-      patch.end_at = new Date(newStart.getTime() + dur).toISOString();
-      if (moved) patch.all_day = moved.allDay && !i.new_time ? ev.all_day : false;
-      await shiftReminders(ctx, ev.id, newStart.getTime() - oldStart.getTime());
+      patch.all_day = moved?.allDay ?? ev.all_day;
+      patch.end_at = new Date(newStart.getTime() + durationFor(patch.all_day)).toISOString();
     }
     const row = await t.update(ev.id, patch);
+    await moveReminders(ctx, ev.id, { at: ev.start_at, allDay: ev.all_day }, { at: row.start_at, allDay: row.all_day });
     let msg = `“${row.title}” atualizado: ${fmtWhen(ctx, row.start_at, row.all_day)}.`;
     if (moved && !row.all_day) {
       const c = await findConflicts(ctx, new Date(row.start_at), new Date(row.end_at), row.id);

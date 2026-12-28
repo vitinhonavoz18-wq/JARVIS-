@@ -4,7 +4,7 @@ import { Plus, FolderKanban, ArrowLeft, Wand2, Target, CalendarRange, NotebookPe
 import type { Project, ProjectStatus, Priority, Task } from '@/core/types.ts';
 import { PRIORITY_LABEL } from '@/core/types.ts';
 import { useApp, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { executeCall } from '@/core/agent/agent.ts';
 import { DEFAULT_PHASES, completeTaskById } from '@/core/agent/tools.ts';
 import { formatWhen } from '@/core/time.ts';
@@ -81,19 +81,25 @@ export default function Projects() {
 function ProjectDialog({ open, onOpenChange, project }: { open: boolean; onOpenChange: (v: boolean) => void; project?: Project }) {
   const app = useApp();
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const [f, setF] = useState({ name: '', description: '', objective: '', priority: 'medium' as Priority, due_date: '', status: 'active' as ProjectStatus });
   useEffect(() => {
     if (open) setF({ name: project?.name ?? '', description: project?.description ?? '', objective: project?.objective ?? '', priority: project?.priority ?? 'medium', due_date: project?.due_date ?? '', status: project?.status ?? 'active' });
   }, [open, project]);
+  const [saving, setSaving] = useState(false);
   const save = async () => {
     if (!f.name.trim()) return;
+    setSaving(true);
+    let ok: boolean;
     if (project) {
-      await app.repo.table('projects').update(project.id, { ...f, description: f.description || null, objective: f.objective || null, due_date: f.due_date || null });
+      ok = await attempt(() => app.repo.table('projects').update(project.id, { ...f, description: f.description || null, objective: f.objective || null, due_date: f.due_date || null }));
     } else {
       const r = await executeCall(app.toolCtx('manual'), { tool: 'create_project', input: { name: f.name, description: f.description || undefined, objective: f.objective || undefined, priority: f.priority, due_date: f.due_date || undefined } });
       toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
+      ok = r.ok;
     }
-    onOpenChange(false);
+    setSaving(false);
+    if (ok) onOpenChange(false);
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={project ? 'Editar projeto' : 'Novo projeto'}>
@@ -106,7 +112,7 @@ function ProjectDialog({ open, onOpenChange, project }: { open: boolean; onOpenC
           <Field label="Prazo"><Input type="date" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} /></Field>
         </div>
         {project && <Field label="Status"><Select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as ProjectStatus })}>{(Object.keys(STATUS) as ProjectStatus[]).map((s) => <option key={s} value={s}>{STATUS[s]}</option>)}</Select></Field>}
-        <div className="flex justify-end"><Button onClick={save} disabled={!f.name.trim()}>Salvar</Button></div>
+        <div className="flex justify-end"><Button onClick={save} loading={saving} disabled={!f.name.trim()}>Salvar</Button></div>
       </div>
     </Dialog>
   );
@@ -115,6 +121,7 @@ function ProjectDialog({ open, onOpenChange, project }: { open: boolean; onOpenC
 function ProjectDetail({ project, onBack }: { project: Project; onBack: () => void }) {
   const app = useApp();
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const tz = app.prefs.timezone;
   const tasks = useRows('tasks', { eq: { project_id: project.id }, isNull: ['deleted_at'], order: [{ field: 'position' }] });
   const notes = useRows('notes', { eq: { project_id: project.id }, isNull: ['deleted_at'] });
@@ -173,7 +180,7 @@ function ProjectDetail({ project, onBack }: { project: Project; onBack: () => vo
         <Card className="divide-y divide-line">
           {(view === 'timeline' ? byDue : list).map((t) => (
             <div key={t.id} className="flex items-center gap-3 px-4 py-3">
-              <button onClick={() => (t.status === 'done' ? app.repo.table('tasks').update(t.id, { status: 'todo', completed_at: null }) : completeTaskById(app.toolCtx('manual'), t))} className={cn('h-5 w-5 rounded-md border cursor-pointer', t.status === 'done' ? 'border-success bg-success/20' : 'border-cyan/50')} aria-label={`Alternar ${t.title}`} />
+              <button onClick={() => attempt(() => (t.status === 'done' ? app.repo.table('tasks').update(t.id, { status: 'todo', completed_at: null }) : completeTaskById(app.toolCtx('manual'), t)), 'Falha ao atualizar a tarefa')} className={cn("relative h-5 w-5 shrink-0 rounded-md border cursor-pointer before:absolute before:-inset-[13px] before:content-['']", t.status === 'done' ? 'border-success bg-success/20' : 'border-cyan/50')} aria-label={`Alternar ${t.title}`} />
               <button onClick={() => setTask(t)} className={cn('flex-1 text-left text-sm cursor-pointer', t.status === 'done' && 'line-through text-muted')}>{t.title}</button>
               {view === 'timeline' && <span className="inline-flex items-center gap-1 text-xs text-muted"><CalendarRange className="h-3 w-3" />{t.due_at ? formatWhen(t.due_at, t.all_day, new Date(), tz) : 'sem prazo'}</span>}
               <PriorityBadge p={t.priority} />

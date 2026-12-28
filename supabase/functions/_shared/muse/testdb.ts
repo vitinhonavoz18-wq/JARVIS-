@@ -45,6 +45,7 @@ export class FakeDb {
     let returning = false;
     const filters: ((r: Row) => boolean)[] = [];
     let orderBy: { col: string; asc: boolean }[] = [];
+    let skip = 0;
     let lim: number | null = null;
 
     const exec = (): { data: unknown; error: FakeError | null; count?: number } => {
@@ -68,7 +69,7 @@ export class FakeDb {
             return (av! < bv! ? -1 : av! > bv! ? 1 : 0) * (o.asc ? 1 : -1);
           });
         }
-        if (lim !== null) out = out.slice(0, lim);
+        out = out.slice(skip, lim === null ? undefined : skip + lim);
         const projected = out.map(project);
         if (head) return { data: null, error: null, count: count ?? list.length };
         if (single) {
@@ -146,6 +147,7 @@ export class FakeDb {
       },
       order: (col: string, o: { ascending?: boolean } = {}) => { orderBy.push({ col, asc: o.ascending !== false }); return b; },
       limit: (n: number) => { lim = n; return b; },
+      range: (from: number, to: number) => { skip = from; lim = to - from + 1; return b; },
       single: () => { single = 'single'; return b; },
       maybeSingle: () => { single = 'maybe'; return b; },
       then: (res: (v: unknown) => void, rej?: (e: unknown) => void) => Promise.resolve().then(exec).then(res, rej),

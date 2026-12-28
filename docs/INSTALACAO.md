@@ -20,7 +20,7 @@ Tempo estimado: 30–40 minutos.
    `20261120000004_intelligence_core.sql` (JARVIS 2.0: AI Engine, automações, Central Executiva).
    Para desfazer a 2.0: `supabase/rollback/20261120000004_down.sql` (faça backup antes).
    Resultado esperado: “Success. No rows returned”.
-3. Repita com `supabase/migrations/20261119000002_storage_and_realtime.sql`.
+3. Repita com `supabase/migrations/20261119000002_storage_and_realtime.sql` e, em ordem de nome, com os demais arquivos da pasta.
 4. Confirme em **Table Editor**: devem aparecer tabelas como `tasks`, `notes`, `reminders`.
 
 ## 3. Conectar o aplicativo

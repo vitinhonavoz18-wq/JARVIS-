@@ -23,7 +23,7 @@ export function NoteEditor({ html, onChange, appendRef }: { html: string; onChan
 
   if (!editor) return null;
   const B = ({ on, active, label, children }: { on: () => void; active?: boolean; label: string; children: React.ReactNode }) => (
-    <button type="button" onClick={on} aria-label={label} aria-pressed={active} className={cn('grid h-8 w-8 place-items-center rounded-lg cursor-pointer', active ? 'bg-cyan/15 text-cyan' : 'text-muted hover:text-ink hover:bg-white/5')}>
+    <button type="button" onClick={on} aria-label={label} aria-pressed={active} className={cn('grid h-8 w-8 pointer-coarse:h-10 pointer-coarse:w-10 place-items-center rounded-lg cursor-pointer', active ? 'bg-cyan/15 text-cyan' : 'text-muted hover:text-ink hover:bg-white/5')}>
       {children}
     </button>
   );

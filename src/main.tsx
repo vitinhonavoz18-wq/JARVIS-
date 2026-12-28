@@ -18,7 +18,7 @@ applyGraphics();
 window.addEventListener('vite:preloadError', (event) => {
   const key = 'jarvis:chunk-reload';
   const last = Number(sessionStorage.getItem(key) ?? 0);
-  if (Date.now() - last > 30_000) {
+  if (navigator.onLine && Date.now() - last > 30_000) {
     event.preventDefault();
     sessionStorage.setItem(key, String(Date.now()));
     location.reload();

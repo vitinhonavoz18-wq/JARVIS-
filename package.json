@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:db": "bash scripts/test-db.sh",
-    "test:e2e": "node scripts/e2e.mjs",
+    "test:e2e": "node scripts/e2e.mjs && node scripts/e2e-mobile.mjs && npm run test:e2e:nuvem",
+    "test:e2e:nuvem": "node scripts/e2e-nuvem.mjs",
     "cap:sync": "npm run build && npx cap sync",
     "build:worker": "npm run build && node scripts/build-worker.mjs"
   },

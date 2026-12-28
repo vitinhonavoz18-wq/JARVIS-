@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, Repeat, Trash2, Flame } from 'lucide-react';
 import type { Routine } from '@/core/types.ts';
 import { useApp, useDerived } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { useNow } from '@/lib/hooks.ts';
 import { executeCall } from '@/core/agent/agent.ts';
 import { routineProgress, weekBounds } from '@/core/agent/insights.ts';
@@ -22,12 +22,17 @@ export default function Routines() {
     return { prog, logs };
   });
   const [creating, setCreating] = useState(false);
+  const attempt = useAttempt();
+  const marking = useRef(new Set<string>());
 
   const toggle = async (r: Routine, dateKey: string) => {
+    const key = `${r.id}:${dateKey}`;
+    if (marking.current.has(key)) return; // toque duplo não registra o hábito duas vezes
+    marking.current.add(key);
     const t = app.repo.table('routine_logs');
     const existing = data.data?.logs.find((l) => l.routine_id === r.id && l.date === dateKey);
-    if (existing) await t.remove(existing.id);
-    else await t.insert({ routine_id: r.id, date: dateKey });
+    await attempt(() => (existing ? t.remove(existing.id) : t.insert({ routine_id: r.id, date: dateKey })), 'Não foi possível marcar o hábito');
+    marking.current.delete(key);
   };
 
   return (
@@ -65,7 +70,7 @@ export default function Routines() {
                     );
                   })}
                 </div>
-                <Button variant="ghost" size="icon" aria-label={`Desativar ${r.name}`} onClick={() => window.confirm(`Desativar a rotina “${r.name}”? O histórico é mantido.`) && app.repo.table('routines').update(r.id, { active: false })}>
+                <Button variant="ghost" size="icon" aria-label={`Desativar ${r.name}`} onClick={() => window.confirm(`Desativar a rotina “${r.name}”? O histórico é mantido.`) && attempt(() => app.repo.table('routines').update(r.id, { active: false }))}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
@@ -87,13 +92,19 @@ function RoutineDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v
   const [name, setName] = useState('');
   const [days, setDays] = useState<number[]>([1, 3, 5]);
   const [time, setTime] = useState('07:00');
+  const [saving, setSaving] = useState(false);
+  const attempt = useAttempt();
   const save = async () => {
-    const r = await executeCall(app.toolCtx('manual'), { tool: 'create_routine', input: { name, days, time: time || undefined } });
-    toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
-    if (r.ok) {
-      onOpenChange(false);
-      setName('');
-    }
+    setSaving(true);
+    await attempt(async () => {
+      const r = await executeCall(app.toolCtx('manual'), { tool: 'create_routine', input: { name, days, time: time || undefined } });
+      toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
+      if (r.ok) {
+        onOpenChange(false);
+        setName('');
+      }
+    });
+    setSaving(false);
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Nova rotina">
@@ -107,7 +118,7 @@ function RoutineDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v
           </div>
         </Field>
         <Field label="Horário"><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
-        <div className="flex justify-end"><Button onClick={save} disabled={!name.trim() || !days.length}>Criar</Button></div>
+        <div className="flex justify-end"><Button onClick={save} loading={saving} disabled={!name.trim() || !days.length}>Criar</Button></div>
       </div>
     </Dialog>
   );

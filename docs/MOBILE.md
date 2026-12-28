@@ -6,6 +6,8 @@ O JARVIS usa **Capacitor** para empacotar o mesmo app web como aplicativo nativo
 
 No celular, abra o site publicado → menu do navegador → **Adicionar à tela inicial**.
 Funciona offline para abrir o app, com navegação inferior e áreas seguras respeitadas.
+No Modo Nuvem, sem internet, o app abre e avisa que está sem conexão (não pede login de novo) e reconecta sozinho.
+O texto de uma nota em edição fica guardado no aparelho até ser salvo; as demais alterações exigem internet.
 Push no iPhone via PWA exige iOS 16.4+ e o app adicionado à tela inicial.
 
 ## App nativo

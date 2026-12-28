@@ -3,13 +3,14 @@ import { Plus, Trash2, History } from 'lucide-react';
 import type { CalendarEvent, Priority, Task } from '@/core/types.ts';
 import { PRIORITY_LABEL } from '@/core/types.ts';
 import { executeCall } from '@/core/agent/agent.ts';
-import { completeTaskById } from '@/core/agent/tools.ts';
+import { completeTaskById, moveReminders, setEventReminder } from '@/core/agent/tools.ts';
 import { buildRule, describeRule, parseRule } from '@/core/agent/recurrence.ts';
-import { localIsoToUtc, toLocalIso, formatRelativeDay, formatTime } from '@/core/time.ts';
+import { addDaysLocal, daysBetween, eventEndFrom, formatRelativeDay, formatTime, localDateKey, localDateOf, localIsoToUtc, parseLocalDateKey, toLocalIso } from '@/core/time.ts';
 import { useApp, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { Button, Dialog, Field, Input, Select, Textarea, Badge } from '@/components/ui/index.tsx';
 import { cn } from '@/lib/cn.ts';
+import { hasKeyboard } from '@/lib/hooks.ts';
 
 const DAY_LABELS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
@@ -45,7 +46,7 @@ export function RecurrencePicker({ value, onChange }: { value: string | null; on
                   const days = on ? rule!.byDay.filter((x) => x !== i) : [...rule!.byDay, i];
                   onChange(buildRule({ freq: 'WEEKLY', byDay: days.length ? days : [i] }));
                 }}
-                className={cn('h-8 w-8 rounded-lg border text-xs cursor-pointer', on ? 'border-cyan/50 bg-cyan/15 text-cyan' : 'border-line text-muted')}
+                className={cn('h-8 w-8 pointer-coarse:h-10 rounded-lg border text-xs cursor-pointer', on ? 'border-cyan/50 bg-cyan/15 text-cyan' : 'border-line text-muted')}
               >
                 {d}
               </button>
@@ -68,6 +69,7 @@ export function TaskDialog({ open, onOpenChange, task, defaults }: { open: boole
   const history = useRows('task_history', { eq: { task_id: task?.id ?? '' }, order: [{ field: 'created_at', asc: false }], limit: 20 }, Boolean(task) && app.mode === 'cloud');
   const [f, setF] = useState({ title: '', description: '', date: '', time: '', priority: 'medium' as Priority, category: '', project_id: '', recurrence: null as string | null, remind: '' });
   const [newSub, setNewSub] = useState('');
+  const attempt = useAttempt();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -111,17 +113,12 @@ export function TaskDialog({ open, onOpenChange, task, defaults }: { open: boole
         const nextDue = due ? localIsoToUtc(due, tz) : null;
         patch.due_at = nextDue?.date.toISOString() ?? null;
         patch.all_day = nextDue?.allDay ?? false;
-        if (task.due_at && patch.due_at && patch.due_at !== task.due_at) {
-          const delta = new Date(patch.due_at).getTime() - new Date(task.due_at).getTime();
-          for (const r of await app.repo.table('reminders').list({ eq: { entity_id: task.id, status: 'pending' } })) {
-            await app.repo.table('reminders').update(r.id, { remind_at: new Date(new Date(r.remind_at).getTime() + delta).toISOString() });
-          }
-        }
-        await app.repo.table('tasks').update(task.id, patch);
-        if (f.remind !== '' && patch.due_at && !patch.all_day) {
-          await executeCall(ctx, { tool: 'create_reminder', input: { title: f.title, at: toLocalIso(new Date(new Date(patch.due_at).getTime() - Number(f.remind) * 60000), tz), entity_type: 'task', entity_id: task.id } });
-        }
-        toast({ title: 'Tarefa atualizada', tone: 'success' });
+        const row = await app.repo.table('tasks').update(task.id, patch);
+        await moveReminders(ctx, task.id, { at: task.due_at, allDay: task.all_day }, { at: row.due_at, allDay: row.all_day });
+        const reminder = f.remind !== '' && row.due_at && !row.all_day
+          ? await executeCall(ctx, { tool: 'create_reminder', input: { title: f.title, at: toLocalIso(new Date(new Date(row.due_at).getTime() - Number(f.remind) * 60000), tz), entity_type: 'task', entity_id: task.id } })
+          : null;
+        toast({ title: 'Tarefa atualizada', body: reminder && !reminder.ok ? 'O horário do lembrete já passou, então ele não foi agendado.' : undefined, tone: 'success' });
         onOpenChange(false);
       }
     } catch (e) {
@@ -133,15 +130,28 @@ export function TaskDialog({ open, onOpenChange, task, defaults }: { open: boole
 
   const addSub = async () => {
     if (!task || !newSub.trim()) return;
-    await app.repo.table('task_subtasks').insert({ task_id: task.id, title: newSub.trim(), position: subtasks.data?.length ?? 0, done: false });
-    setNewSub('');
+    if (await attempt(() => app.repo.table('task_subtasks').insert({ task_id: task.id, title: newSub.trim(), position: subtasks.data?.length ?? 0, done: false }))) setNewSub('');
   };
 
   const remove = async () => {
     if (!task || !window.confirm(`Excluir a tarefa “${task.title}”? Ela irá para a lixeira.`)) return;
-    await executeCall(app.toolCtx('manual'), { tool: 'delete_task', input: { task_id: task.id } }, { bypassConfirm: true });
-    toast({ title: 'Tarefa excluída', tone: 'info' });
-    onOpenChange(false);
+    await finish({ tool: 'delete_task', input: { task_id: task.id } });
+  };
+
+  /** Fecha a janela só quando a ação realmente aconteceu. */
+  const finish = async (call: { tool: string; input: Record<string, unknown> } | Task) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const ctx = app.toolCtx('manual');
+      const r = 'tool' in call ? await executeCall(ctx, call, { bypassConfirm: true }) : await completeTaskById(ctx, call);
+      toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
+      if (r.ok) onOpenChange(false);
+    } catch (e) {
+      toast({ title: 'Não foi possível concluir', body: e instanceof Error ? e.message : String(e), tone: 'error' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -149,7 +159,7 @@ export function TaskDialog({ open, onOpenChange, task, defaults }: { open: boole
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <Field label="Título">
-            <Input autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ex.: Enviar proposta ao cliente" />
+            <Input autoFocus={!task || hasKeyboard()} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ex.: Enviar proposta ao cliente" />
           </Field>
         </div>
         <Field label="Data">
@@ -204,9 +214,9 @@ export function TaskDialog({ open, onOpenChange, task, defaults }: { open: boole
           <ul className="space-y-1.5">
             {subtasks.data?.map((s) => (
               <li key={s.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={s.done} onChange={() => app.repo.table('task_subtasks').update(s.id, { done: !s.done })} className="h-4 w-4 accent-cyan-400" aria-label={s.title} />
+                <input type="checkbox" checked={s.done} onChange={() => attempt(() => app.repo.table('task_subtasks').update(s.id, { done: !s.done }))} className="h-4 w-4 accent-cyan-400" aria-label={s.title} />
                 <span className={cn('flex-1', s.done && 'line-through text-muted')}>{s.title}</span>
-                <button onClick={() => app.repo.table('task_subtasks').remove(s.id)} className="text-muted hover:text-danger cursor-pointer" aria-label="Remover subtarefa">
+                <button onClick={() => attempt(() => app.repo.table('task_subtasks').remove(s.id))} className="-m-2 p-2 text-muted hover:text-danger cursor-pointer" aria-label="Remover subtarefa">
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </li>
@@ -234,11 +244,11 @@ export function TaskDialog({ open, onOpenChange, task, defaults }: { open: boole
 
       <div className="mt-6 flex items-center justify-between gap-2">
         {task ? (
-          <Button variant="danger" onClick={remove}><Trash2 className="h-4 w-4" /> Excluir</Button>
+          <Button variant="danger" onClick={remove} disabled={saving}><Trash2 className="h-4 w-4" /> Excluir</Button>
         ) : <span />}
         <div className="flex gap-2">
           {task && task.status !== 'done' && (
-            <Button variant="outline" onClick={async () => { const r = await completeTaskById(app.toolCtx('manual'), task); toast({ title: r.message, tone: 'success' }); onOpenChange(false); }}>
+            <Button variant="outline" disabled={saving} onClick={() => finish(task)}>
               Concluir
             </Button>
           )}
@@ -283,7 +293,7 @@ export function EventDialog({ open, onOpenChange, event, defaultDate }: { open: 
         const r = await executeCall(app.toolCtx('manual'), {
           tool: 'create_event',
           input: {
-            title: f.title, start: f.allDay ? f.date : `${f.date}T${f.start}`, end: f.allDay ? undefined : `${f.date}T${f.end}`, all_day: f.allDay,
+            title: f.title, start: f.allDay ? f.date : `${f.date}T${f.start}`, end: f.allDay ? undefined : toLocalIso(eventEndFrom(f.date, f.start, f.end, tz), tz), all_day: f.allDay,
             location: f.location || undefined, participants, description: f.description || undefined, recurrence: f.recurrence ?? undefined,
             remind_minutes_before: f.remind !== '' && !f.allDay ? Number(f.remind) : undefined,
           },
@@ -292,19 +302,22 @@ export function EventDialog({ open, onOpenChange, event, defaultDate }: { open: 
         if (r.ok) onOpenChange(false);
       } else {
         const start = localIsoToUtc(f.allDay ? f.date : `${f.date}T${f.start}`, tz).date;
-        const end = f.allDay ? new Date(start.getTime() + 86400000) : localIsoToUtc(`${f.date}T${f.end}`, tz).date;
+        // Compromissos de vários dias continuam ocupando a mesma quantidade de dias.
+        const days = daysBetween(localDateOf(new Date(event.start_at), tz), localDateOf(new Date(event.end_at), tz));
+        const longEvent = new Date(event.end_at).getTime() - new Date(event.start_at).getTime() >= 86_400_000;
+        const end = f.allDay
+          ? localIsoToUtc(localDateKey(addDaysLocal(parseLocalDateKey(f.date), event.all_day ? Math.max(1, days) : 1)), tz).date
+          : eventEndFrom(f.date, f.start, f.end, tz, longEvent && !event.all_day ? days : 0);
         if (end <= start) throw new Error('O término precisa ser depois do início.');
-        const delta = start.getTime() - new Date(event.start_at).getTime();
-        if (delta) {
-          for (const r of await app.repo.table('reminders').list({ eq: { entity_id: event.id, status: 'pending' } })) {
-            await app.repo.table('reminders').update(r.id, { remind_at: new Date(new Date(r.remind_at).getTime() + delta).toISOString() });
-          }
-        }
-        await app.repo.table('calendar_events').update(event.id, {
+        const row = await app.repo.table('calendar_events').update(event.id, {
           title: f.title.trim(), start_at: start.toISOString(), end_at: end.toISOString(), all_day: f.allDay, location: f.location || null,
           participants, description: f.description || null, recurrence: f.recurrence,
         });
-        toast({ title: 'Compromisso atualizado', tone: 'success' });
+        const ctx = app.toolCtx('manual');
+        let late = false;
+        if (f.remind !== '' && !row.all_day) late = !(await setEventReminder(ctx, row, Number(f.remind)));
+        else await moveReminders(ctx, event.id, { at: event.start_at, allDay: event.all_day }, { at: row.start_at, allDay: row.all_day });
+        toast({ title: 'Compromisso atualizado', body: late ? 'O horário do lembrete já passou, então ele não foi agendado.' : undefined, tone: 'success' });
         onOpenChange(false);
       }
     } catch (e) {
@@ -316,24 +329,32 @@ export function EventDialog({ open, onOpenChange, event, defaultDate }: { open: 
 
   const remove = async () => {
     if (!event || !window.confirm(`Remover “${event.title}” da agenda?`)) return;
-    await executeCall(app.toolCtx('manual'), { tool: 'delete_event', input: { event_id: event.id } }, { bypassConfirm: true });
-    onOpenChange(false);
+    setSaving(true);
+    try {
+      const r = await executeCall(app.toolCtx('manual'), { tool: 'delete_event', input: { event_id: event.id } }, { bypassConfirm: true });
+      toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
+      if (r.ok) onOpenChange(false);
+    } catch (e) {
+      toast({ title: 'Não foi possível remover', body: e instanceof Error ? e.message : String(e), tone: 'error' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={event ? 'Editar compromisso' : 'Novo compromisso'} wide>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <Field label="Título"><Input autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ex.: Reunião com a equipe" /></Field>
+          <Field label="Título"><Input autoFocus={!event || hasKeyboard()} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ex.: Reunião com a equipe" /></Field>
         </div>
-        <Field label="Data"><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+        <Field label="Data" hint={event?.recurrence ? 'Início da série: a mudança vale para todas as repetições.' : undefined}><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <label className="flex items-end gap-2 pb-2 text-sm text-muted">
           <input type="checkbox" checked={f.allDay} onChange={(e) => setF({ ...f, allDay: e.target.checked })} className="h-4 w-4 accent-cyan-400" /> Dia inteiro
         </label>
         {!f.allDay && (
           <>
             <Field label="Início"><Input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></Field>
-            <Field label="Término"><Input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
+            <Field label="Término" hint={f.end && f.end < f.start ? 'Termina no dia seguinte.' : undefined}><Input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
           </>
         )}
         <Field label="Local ou link"><Input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></Field>
@@ -353,8 +374,8 @@ export function EventDialog({ open, onOpenChange, event, defaultDate }: { open: 
         <div className="sm:col-span-2"><Field label="Descrição"><Textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div>
       </div>
       <div className="mt-6 flex items-center justify-between">
-        {event ? <Button variant="danger" onClick={remove}><Trash2 className="h-4 w-4" /> Remover</Button> : <span />}
-        <Button onClick={save} loading={saving} disabled={!f.title.trim()}>Salvar</Button>
+        {event ? <Button variant="danger" onClick={remove} disabled={saving}><Trash2 className="h-4 w-4" /> Remover</Button> : <span />}
+        <Button onClick={save} loading={saving} disabled={!f.title.trim() || !f.date || (!f.allDay && (!f.start || !f.end))}>Salvar</Button>
       </div>
     </Dialog>
   );

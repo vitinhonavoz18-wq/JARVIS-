@@ -4,7 +4,7 @@ import { Plus, CheckSquare, Search, Repeat, FolderKanban, GripVertical } from 'l
 import type { Task, TaskStatus } from '@/core/types.ts';
 import { PRIORITY_WEIGHT } from '@/core/types.ts';
 import { useApp, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt } from '@/lib/jarvis.tsx';
 import { useNow } from '@/lib/hooks.ts';
 import { completeTaskById } from '@/core/agent/tools.ts';
 import { sortTasksSmart } from '@/core/agent/insights.ts';
@@ -131,27 +131,24 @@ export default function Tasks() {
 
 function TaskRow({ task, tz, now, project, onOpen }: { task: Task; tz: string; now: Date; project?: string; onOpen: () => void }) {
   const app = useApp();
-  const { toast } = useJarvis();
+  const attempt = useAttempt();
   const [saving, setSaving] = useState(false);
   async function toggle() {
     setSaving(true);
-    try {
-      if (task.status === 'done') await app.repo.table('tasks').update(task.id, { status: 'todo', completed_at: null });
-      else await completeTaskById(app.toolCtx('manual'), task);
-    } catch {
-      toast({ title: 'Falha ao atualizar a tarefa', body: 'Confira sua conexão e tente novamente.', tone: 'error' });
-    } finally {
-      setSaving(false);
-    }
+    await attempt(() => task.status === 'done'
+      ? app.repo.table('tasks').update(task.id, { status: 'todo', completed_at: null })
+      : completeTaskById(app.toolCtx('manual'), task), 'Falha ao atualizar a tarefa');
+    setSaving(false);
   }
-  const overdue = task.status !== 'done' && task.due_at && new Date(task.due_at) < now;
+  // Tarefa sem horário só atrasa quando o dia termina.
+  const overdue = task.status !== 'done' && task.due_at && new Date(task.due_at) < (task.all_day ? dayRangeUtc(localDateOf(now, tz), tz).start : now);
   return (
     <div className="group flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02]">
       <button
         onClick={toggle}
         disabled={saving}
         aria-busy={saving}
-        className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-md border transition cursor-pointer', task.status === 'done' ? 'border-success bg-success/20 text-success' : 'border-cyan/50 hover:bg-cyan/15')}
+        className={cn("relative grid h-5 w-5 shrink-0 place-items-center rounded-md border transition cursor-pointer before:absolute before:-inset-[13px] before:content-['']", task.status === 'done' ? 'border-success bg-success/20 text-success' : 'border-cyan/50 hover:bg-cyan/15')}
         aria-label={task.status === 'done' ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
       >
         {saving && <Spinner className="h-3 w-3" />}
@@ -180,12 +177,14 @@ const COLUMNS: { status: TaskStatus; label: string }[] = [
 
 function Kanban({ tasks, onOpen }: { tasks: Task[]; onOpen: (t: Task) => void }) {
   const app = useApp();
+  const attempt = useAttempt();
   const [over, setOver] = useState<TaskStatus | null>(null);
   const move = async (id: string, status: TaskStatus) => {
     const t = tasks.find((x) => x.id === id);
     if (!t || t.status === status) return;
-    if (status === 'done') await completeTaskById(app.toolCtx('manual'), t);
-    else await app.repo.table('tasks').update(id, { status, completed_at: null });
+    await attempt(() => status === 'done'
+      ? completeTaskById(app.toolCtx('manual'), t)
+      : app.repo.table('tasks').update(id, { status, completed_at: null }), 'Falha ao mover a tarefa');
   };
   return (
     <div className="grid gap-4 md:grid-cols-3">
