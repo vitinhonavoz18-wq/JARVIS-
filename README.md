@@ -81,9 +81,10 @@ múltiplas criações pedem confirmação; chaves de API nunca vão para o aplic
 |---|---|
 | `npm run dev` | Abre o app em modo desenvolvimento |
 | `npm run build` | Gera a versão de produção em `dist/` |
-| `npm test` | 74 testes automáticos (cenários do JARVIS, datas, fuso, recorrência) |
+| `npm test` | 134 testes automáticos (cenários do JARVIS, datas, fuso, recorrência, voz) |
 | `npm run test:db` | Aplica as migrations num Postgres temporário e testa a segurança (RLS) |
-| `npm run test:e2e` | Testa o app num navegador real (precisa de `npx vite preview` rodando) |
+| `npm run test:e2e` | Testa o app num navegador real: computador, celular e nuvem com falha de rede (precisa de `npx vite preview` rodando) |
+| `npm run test:e2e:nuvem` | Só a parte da nuvem: sessão, histórico longo e queda de rede, contra um servidor de mentira local |
 | `npm run lint` / `npm run typecheck` | Qualidade e tipos |
 
 ## Documentação

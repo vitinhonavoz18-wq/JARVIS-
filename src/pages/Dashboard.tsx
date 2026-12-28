@@ -2,7 +2,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { CalendarClock, ListChecks, Target, Zap, Clock, AlertTriangle, Volume2, NotebookPen, CheckSquare, CalendarPlus, Play, Sparkles, Mic, Bell, Wand2 } from 'lucide-react';
 import { useApp, useDerived, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { useNow } from '@/lib/hooks.ts';
 import { buildBriefing, completeTaskById } from '@/core/agent/tools.ts';
 import { focusSeconds } from '@/core/agent/insights.ts';
@@ -21,6 +21,7 @@ export default function Dashboard() {
   const { prefs } = app;
   const tz = prefs.timezone;
   const jarvis = useJarvis();
+  const attempt = useAttempt();
   const navigate = useNavigate();
   const now = useNow();
   const todayKey = localDateKey(localDateOf(now, tz));
@@ -116,7 +117,7 @@ export default function Dashboard() {
                     <ul className="space-y-0.5">
                       {snap.pendingTasks.slice(0, 5).map((t) => (
                         <li key={t.id} className="flex items-center gap-2 rounded-lg px-1 py-1.5 hover:bg-white/[0.03]">
-                          <button onClick={() => completeTaskById(app.toolCtx('manual'), t)} className="grid h-6 w-6 shrink-0 place-items-center rounded-md cursor-pointer" aria-label={`Concluir ${t.title}`}>
+                          <button onClick={() => attempt(() => completeTaskById(app.toolCtx('manual'), t), 'Falha ao concluir a tarefa')} className="relative grid h-6 w-6 shrink-0 place-items-center rounded-md cursor-pointer before:absolute before:-inset-x-2.5 before:-inset-y-1.5 before:content-['']" aria-label={`Concluir ${t.title}`}>
                             <span className="h-4.5 w-4.5 rounded-md border border-cyan/50" />
                           </button>
                           <Link to={`/tarefas?id=${t.id}`} className="min-w-0 flex-1 truncate text-sm">{t.title}</Link>
@@ -166,7 +167,7 @@ export default function Dashboard() {
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {[25, 45, 90].map((m) => (
-                    <Button key={m} variant="outline" size="sm" onClick={async () => { await jarvis.send(`iniciar modo foco por ${m} minutos`); navigate('/foco'); }}><Play className="h-3.5 w-3.5" /> Foco {m} min</Button>
+                    <Button key={m} variant="outline" size="sm" disabled={jarvis.busy} onClick={async () => { if (await jarvis.send(`iniciar modo foco por ${m} minutos`)) navigate('/foco'); }}><Play className="h-3.5 w-3.5" /> Foco {m} min</Button>
                   ))}
                 </div>
               )}

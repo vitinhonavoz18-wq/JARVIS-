@@ -6,7 +6,7 @@ import { PROJECT_TEMPLATES } from '@/core/connectors/templates.ts';
 import { buildBusinessBriefing, buildRadar } from '@/core/agent/businessTools.ts';
 import { formatRelativeDay, formatTimeSpoken, localDateKey, localDateOf } from '@/core/time.ts';
 import { useApp, useDerived, useRows, queryClient } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { useNow } from '@/lib/hooks.ts';
 import { gateway } from '@/lib/integrationServices.ts';
 import { Badge, Button, Card, CardHeader, Dialog, EmptyState, Field, Input, PageHeader, Select, Spinner } from '@/components/ui/index.tsx';
@@ -23,6 +23,7 @@ const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', curren
 export default function Executive() {
   const app = useApp();
   const { send, toast } = useJarvis();
+  const attempt = useAttempt();
   const now = useNow(60_000);
   const tz = app.prefs.timezone;
   const cloud = app.mode === 'cloud';
@@ -141,7 +142,7 @@ export default function Executive() {
 
           {/* Alertas */}
           <Card>
-            <CardHeader title={`Alertas${unread.length ? ` (${unread.length})` : ''}`} icon={<Bell className="h-4 w-4" />} action={unread.length > 0 && <Button size="sm" variant="ghost" onClick={async () => { for (const a of unread) await app.repo.table('alerts').update(a.id, { read_at: new Date().toISOString() }); }}>Marcar lidos</Button>} />
+            <CardHeader title={`Alertas${unread.length ? ` (${unread.length})` : ''}`} icon={<Bell className="h-4 w-4" />} action={unread.length > 0 && <Button size="sm" variant="ghost" onClick={() => attempt(() => Promise.all(unread.map((a) => app.repo.table('alerts').update(a.id, { read_at: new Date().toISOString() }))), 'Não foi possível marcar como lidos')}>Marcar lidos</Button>} />
             <div className="space-y-2 px-5 pb-5">
               {!alerts.data?.length ? <p className="text-sm text-muted">Nenhum alerta.</p> : alerts.data.slice(0, 8).map((a) => (
                 <div key={a.id} className={cn('rounded-xl border px-3 py-2 text-sm', SEV[a.severity], a.read_at && 'opacity-50')}>
@@ -165,7 +166,7 @@ export default function Executive() {
                     <div className="mt-1 h-1.5 rounded-full bg-graphite"><div className="h-full rounded-full bg-gradient-to-r from-violet to-cyan" style={{ width: `${pct}%` }} /></div>
                     <div className="mt-1 flex items-center gap-2">
                       {g.due_date && <span className="text-[11px] text-muted">prazo {g.due_date.split('-').reverse().join('/')}</span>}
-                      <input type="number" aria-label={`Progresso de ${g.title}`} defaultValue={g.current} onBlur={(e) => Number(e.target.value) !== g.current && app.repo.table('goals').update(g.id, { current: Number(e.target.value), ...(g.target && Number(e.target.value) >= g.target ? { status: 'achieved' } : {}) })} className="ml-auto w-20 rounded-lg border border-line bg-void/60 px-2 py-0.5 text-right text-xs" />
+                      <input type="number" aria-label={`Progresso de ${g.title}`} defaultValue={g.current} onBlur={(e) => { const current = Number(e.target.value); if (current !== g.current) attempt(() => app.repo.table('goals').update(g.id, { current, ...(g.target && current >= g.target ? { status: 'achieved' } : {}) })); }} className="ml-auto w-20 rounded-lg border border-line bg-void/60 px-2 py-0.5 text-right text-xs" />
                     </div>
                   </div>
                 );
@@ -195,6 +196,7 @@ export default function Executive() {
 function ProjectDialog({ project, onClose }: { project: ConnectedProject | null; onClose: () => void }) {
   const app = useApp();
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const conns = useRows('automation_connections');
   const [f, setF] = useState({
     template: (project?.template ?? 'flydelivery') as ProjectTemplateId, name: project?.name ?? 'FlyDelivery', connector_type: project?.connector_type ?? 'none',
@@ -244,7 +246,7 @@ function ProjectDialog({ project, onClose }: { project: ConnectedProject | null;
         <Field label="Escopos autorizados" hint="Ex.: metrics:read, alerts:read, stock:read, tasks:read"><Input value={f.scopes} onChange={(e) => setF({ ...f, scopes: e.target.value })} /></Field>
       </div>
       <div className="mt-4 flex justify-between">
-        {project ? <Button variant="danger" onClick={async () => { if (window.confirm(`Desconectar ${project.name}? Os dados de origem não são afetados.`)) { await app.repo.table('connected_projects').remove(project.id); onClose(); } }}>Desconectar</Button> : <span />}
+        {project ? <Button variant="danger" onClick={async () => { if (window.confirm(`Desconectar ${project.name}? Os dados de origem não são afetados.`)) if (await attempt(() => app.repo.table('connected_projects').remove(project.id), 'Não foi possível desconectar')) onClose(); }}>Desconectar</Button> : <span />}
         <Button onClick={save} disabled={!f.name.trim() || (f.connector_type === 'http' && !/^https:\/\//.test(f.base_url))}><Check className="h-4 w-4" /> Salvar</Button>
       </div>
     </Dialog>
@@ -253,6 +255,7 @@ function ProjectDialog({ project, onClose }: { project: ConnectedProject | null;
 
 function GoalDialog({ onClose }: { onClose: () => void }) {
   const app = useApp();
+  const attempt = useAttempt();
   const [f, setF] = useState({ title: '', target: '', unit: '', due_date: '', project_label: '' });
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()} title="Nova meta">
@@ -264,7 +267,7 @@ function GoalDialog({ onClose }: { onClose: () => void }) {
           <Field label="Prazo"><Input type="date" value={f.due_date} onChange={(e) => setF({ ...f, due_date: e.target.value })} /></Field>
           <Field label="Projeto"><Input value={f.project_label} onChange={(e) => setF({ ...f, project_label: e.target.value })} /></Field>
         </div>
-        <div className="flex justify-end"><Button disabled={!f.title.trim()} onClick={async () => { await app.repo.table('goals').insert({ title: f.title.trim(), target: f.target ? Number(f.target) : null, unit: f.unit || null, due_date: f.due_date || null, project_label: f.project_label || null, current: 0 }); onClose(); }}>Criar</Button></div>
+        <div className="flex justify-end"><Button disabled={!f.title.trim()} onClick={async () => { if (await attempt(() => app.repo.table('goals').insert({ title: f.title.trim(), target: f.target ? Number(f.target) : null, unit: f.unit || null, due_date: f.due_date || null, project_label: f.project_label || null, current: 0 }))) onClose(); }}>Criar</Button></div>
       </div>
     </Dialog>
   );
@@ -272,6 +275,14 @@ function GoalDialog({ onClose }: { onClose: () => void }) {
 
 function ExpenseDialog({ onClose }: { onClose: () => void }) {
   const app = useApp();
+  const attempt = useAttempt();
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true); // toque duplo não registra a despesa duas vezes
+    const ok = await attempt(() => app.repo.table('expenses').insert({ amount: parseAmount(f.amount), description: f.description || null, category: f.category || 'Geral', spent_on: f.spent_on, project_label: f.project_label || null }), 'Não foi possível registrar a despesa');
+    setSaving(false);
+    if (ok) onClose();
+  };
   const [f, setF] = useState({ amount: '', description: '', category: 'Geral', spent_on: localDateKey(localDateOf(new Date(), app.prefs.timezone)), project_label: '' });
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()} title="Registrar despesa">
@@ -282,7 +293,7 @@ function ExpenseDialog({ onClose }: { onClose: () => void }) {
         <Field label="Projeto"><Input value={f.project_label} onChange={(e) => setF({ ...f, project_label: e.target.value })} /></Field>
         <div className="col-span-2"><Field label="Descrição"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div>
       </div>
-      <div className="mt-4 flex justify-end"><Button disabled={!(parseAmount(f.amount) > 0)} onClick={async () => { await app.repo.table('expenses').insert({ amount: parseAmount(f.amount), description: f.description || null, category: f.category || 'Geral', spent_on: f.spent_on, project_label: f.project_label || null }); onClose(); }}>Salvar</Button></div>
+      <div className="mt-4 flex justify-end"><Button loading={saving} disabled={!(parseAmount(f.amount) > 0) || !f.spent_on} onClick={save}>Salvar</Button></div>
     </Dialog>
   );
 }

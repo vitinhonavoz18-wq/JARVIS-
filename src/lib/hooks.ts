@@ -35,3 +35,6 @@ export function useOnline() {
   }, []);
   return online;
 }
+
+/** Aparelho com teclado físico/mouse. No toque, focar um campo sozinho abre o teclado por cima da tela. */
+export const hasKeyboard = () => window.matchMedia('(pointer: fine)').matches;

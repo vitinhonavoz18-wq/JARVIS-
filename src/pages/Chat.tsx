@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { MessageSquarePlus, Sparkles, Cpu, Paperclip, X } from 'lucide-react';
 import type { Attachment } from '@/core/agent/agent.ts';
 import { useJarvis } from '@/lib/jarvis.tsx';
 import { useApp } from '@/lib/app.tsx';
+import { hasKeyboard } from '@/lib/hooks.ts';
 import { JarvisCore } from '@/components/core/JarvisCore.tsx';
 import { CommandBar } from '@/components/CommandBar.tsx';
 import { ChatMessage } from '@/components/ChatMessage.tsx';
@@ -21,7 +23,8 @@ export default function Chat() {
     for (const f of Array.from(list ?? []).slice(0, 4 - files.length)) {
       if (!accepted.test(f.type)) { toast({ title: 'Tipo não suportado', body: `${f.name}: use imagem, PDF ou texto.`, tone: 'error' }); continue; }
       if (f.size > 10 * 1024 * 1024) { toast({ title: 'Arquivo muito grande', body: `${f.name}: limite de 10 MB.`, tone: 'error' }); continue; }
-      const data = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = rej; r.readAsDataURL(f); });
+      const data = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = rej; r.readAsDataURL(f); }).catch(() => null);
+      if (data === null) { toast({ title: 'Não foi possível ler o arquivo', body: f.name, tone: 'error' }); continue; }
       setFiles((x) => [...x, { kind: f.type.startsWith('image/') ? 'image' : 'file', name: f.name, mime: f.type, data }]);
     }
   };
@@ -30,10 +33,14 @@ export default function Chat() {
     end.current?.scrollIntoView({ behavior: 'smooth' });
   }, [j.messages.length, j.busy]);
 
+  // Atalho “Falar com o JARVIS”: sai do endereço para não ligar o microfone de novo ao recarregar.
+  const [params, setParams] = useSearchParams();
+  const { startListening } = j;
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('voz') === '1') j.startListening();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (params.get('voz') !== '1') return;
+    setParams({}, { replace: true });
+    startListening();
+  }, [params, setParams, startListening]);
 
   return (
     <div className="flex min-h-[calc(100dvh-12rem)] flex-col">
@@ -80,12 +87,12 @@ export default function Chat() {
         {j.listening && <p className="mb-2 text-center text-sm text-cyan">{j.interim || 'Ouvindo…'}</p>}
         {files.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">
-            {files.map((f, i) => <span key={i} className="glass inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs">📎 {f.name}<button onClick={() => setFiles(files.filter((_, k) => k !== i))} aria-label={`Remover ${f.name}`} className="cursor-pointer"><X className="h-3 w-3" /></button></span>)}
+            {files.map((f, i) => <span key={i} className="glass inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs">📎 {f.name}<button onClick={() => setFiles(files.filter((_, k) => k !== i))} aria-label={`Remover ${f.name}`} className="-m-2 p-2 cursor-pointer"><X className="h-3 w-3" /></button></span>)}
             {!aiAvailable && <span className="text-xs text-warn">A análise de arquivos exige a IA avançada no servidor.</span>}
           </div>
         )}
         <CommandBar
-          autoFocus
+          autoFocus={hasKeyboard()}
           attachments={files}
           onSent={() => setFiles([])}
           leading={

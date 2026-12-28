@@ -19,7 +19,7 @@ const VIEWPORTS = [
 const results = [];
 const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); if (!ok) console.log(`✗ ${name}${extra ? ` — ${extra}` : ''}`); };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM_PATH });
 async function newPage(vp, gfx) {
   const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dpr, isMobile: vp.mobile, hasTouch: vp.mobile, locale: 'pt-BR', timezoneId: 'America/Bahia' });
   if (gfx) await ctx.addInitScript((g) => localStorage.setItem('jarvis:gfx', g), gfx);
@@ -31,7 +31,7 @@ async function newPage(vp, gfx) {
 }
 
 // 1. Todas as telas em todos os tamanhos
-for (const vp of VIEWPORTS) {
+async function sweep(vp) {
   const { ctx, page, errors } = await newPage(vp);
   await page.goto(BASE);
   await page.waitForSelector('text=Franklin', { timeout: 20000 });
@@ -91,6 +91,9 @@ for (const vp of VIEWPORTS) {
   check(`${vp.name}: sem erros de console em todas as telas`, errors.length === 0, errors.slice(0, 2).join(' | '));
   await ctx.close();
 }
+// Três aparelhos por vez: cada um tem o próprio navegador isolado.
+const queue = [...VIEWPORTS];
+await Promise.all([1, 2, 3].map(async () => { for (let vp = queue.shift(); vp; vp = queue.shift()) await sweep(vp); }));
 
 // 2. Menu “+” abre as 5 ações e leva ao formulário certo
 {

@@ -26,6 +26,7 @@ export default function Agenda() {
   const [creating, setCreating] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [params, setParams] = useSearchParams();
+  const { toast } = useJarvis();
 
   const { from, to } = useMemo(() => {
     if (view === 'day') return { from: cursor, to: cursor };
@@ -56,14 +57,14 @@ export default function Agenda() {
     const id = params.get('id');
     if (!id) return;
     app.repo.table('calendar_events').get(id).then((ev) => {
-      if (ev) {
+      if (ev && !ev.deleted_at) {
         setCursor(localDateOf(new Date(ev.start_at), tz));
         setEditing(ev);
-      }
-    });
+      } else toast({ title: 'Compromisso não encontrado', body: 'Ele pode ter sido removido da agenda.', tone: 'info' });
+    }).catch(() => toast({ title: 'Não foi possível abrir o compromisso', tone: 'error' }));
     params.delete('id');
     setParams(params, { replace: true });
-  }, [params, setParams, app.repo, tz]);
+  }, [params, setParams, app.repo, tz, toast]);
 
   const shift = (dir: number) => {
     if (view === 'day') setCursor(addDaysLocal(cursor, dir));
@@ -76,8 +77,10 @@ export default function Agenda() {
 
   const byDay = (d: LocalDate) => {
     const key = localDateKey(d);
+    const { start, end } = dayRangeUtc(d, tz);
     return {
-      events: (events.data ?? []).filter((e) => localDateKey(localDateOf(e.start, tz)) === key || (e.event.all_day && e.start <= dayRangeUtc(d, tz).start && e.end > dayRangeUtc(d, tz).start)),
+      // Inclui o que começou antes e ainda ocupa este dia (vários dias ou virada da meia-noite).
+      events: (events.data ?? []).filter((e) => (e.start >= start && e.start < end) || (e.start < start && e.end > start)),
       tasks: (tasks.data ?? []).filter((t) => t.due_at && localDateKey(localDateOf(new Date(t.due_at), tz)) === key && t.status !== 'cancelled'),
     };
   };
@@ -119,7 +122,7 @@ export default function Agenda() {
                   <div className="mt-1 space-y-0.5">
                     {ev.slice(0, 2).map((e) => <p key={e.key} className="truncate rounded bg-cyan/15 px-1 text-[10px] text-cyan">{e.event.title}</p>)}
                     {tk.slice(0, 1).map((t) => <p key={t.id} className="truncate rounded bg-violet/15 px-1 text-[10px] text-violet">{t.title}</p>)}
-                    {ev.length + tk.length > 3 && <p className="text-[10px] text-muted">+{ev.length + tk.length - 3}</p>}
+                    {ev.length + tk.length > Math.min(2, ev.length) + Math.min(1, tk.length) && <p className="text-[10px] text-muted">+{ev.length + tk.length - Math.min(2, ev.length) - Math.min(1, tk.length)}</p>}
                   </div>
                 </button>
               );
@@ -138,7 +141,7 @@ export default function Agenda() {
                   <span className={cn('font-display text-lg', isToday && 'text-cyan')}>{d.day}</span>
                 </button>
                 <div className="space-y-1.5">
-                  {ev.map((e) => <EventChip key={e.key} inst={e} tz={tz} onClick={() => setEditing(e.event)} />)}
+                  {ev.map((e) => <EventChip key={e.key} inst={e} tz={tz} day={d} onClick={() => setEditing(e.event)} />)}
                   {tk.map((t) => (
                     <button key={t.id} onClick={() => setEditingTask(t)} className={cn('block w-full truncate rounded-lg border border-violet/25 bg-violet/10 px-2 py-1 text-left text-xs cursor-pointer', t.status === 'done' && 'line-through opacity-60')}>
                       {!t.all_day && t.due_at && <span className="font-mono text-[10px] text-violet">{formatTimeSpoken(t.due_at, tz)} </span>}{t.title}
@@ -165,31 +168,39 @@ export default function Agenda() {
   );
 }
 
-function EventChip({ inst, tz, onClick }: { inst: EventInstance; tz: string; onClick: () => void }) {
+function EventChip({ inst, tz, day, onClick }: { inst: EventInstance; tz: string; day?: LocalDate; onClick: () => void }) {
+  const continues = day && inst.start < dayRangeUtc(day, tz).start;
   return (
     <button onClick={onClick} className="block w-full rounded-lg border border-cyan/25 bg-cyan/10 px-2 py-1 text-left text-xs hover:border-cyan/50 cursor-pointer">
-      <span className="font-mono text-[10px] text-cyan">{inst.event.all_day ? 'dia todo' : formatTimeSpoken(inst.start, tz)}</span>
+      <span className="font-mono text-[10px] text-cyan">{inst.event.all_day ? 'dia todo' : continues ? `até ${formatTimeSpoken(inst.end, tz)}` : formatTimeSpoken(inst.start, tz)}</span>
       <span className="block truncate">{inst.event.title}</span>
     </button>
   );
 }
 
 function DayView({ day, data, tz, now, onEvent, onTask, onCreate }: { day: LocalDate; data: { events: EventInstance[]; tasks: Task[] }; tz: string; now: Date; onEvent: (e: CalendarEvent) => void; onTask: (t: Task) => void; onCreate: () => void }) {
-  const hours = Array.from({ length: 18 }, (_, i) => i + 6);
   const isToday = localDateKey(day) === localDateKey(localDateOf(now, tz));
   const nowP = zonedParts(now, tz);
+  const dayStart = dayRangeUtc(day, tz).start;
+  // O que vem do dia anterior aparece no topo, à meia-noite.
+  const hourOf = (at: Date) => (at < dayStart ? 0 : zonedParts(at, tz).hour);
+  // A madrugada só ocupa espaço quando há algo nela.
+  const firstHour = Math.min(6, isToday ? nowP.hour : 6,
+    ...data.events.filter((e) => !e.event.all_day).map((e) => hourOf(e.start)),
+    ...data.tasks.filter((t) => t.due_at && !t.all_day).map((t) => hourOf(new Date(t.due_at!))));
+  const hours = Array.from({ length: 24 - firstHour }, (_, i) => i + firstHour);
   const allDay = data.events.filter((e) => e.event.all_day);
   return (
     <Card className="p-4">
       {allDay.length > 0 && (
-        <div className="mb-3 flex flex-wrap gap-2">{allDay.map((e) => <Badge key={e.key} tone="cyan">{e.event.title} · dia todo</Badge>)}</div>
+        <div className="mb-3 flex flex-wrap gap-2">{allDay.map((e) => <button key={e.key} onClick={() => onEvent(e.event)} className="py-1 cursor-pointer"><Badge tone="cyan">{e.event.title} · dia todo</Badge></button>)}</div>
       )}
       {!data.events.length && !data.tasks.length && (
         <EmptyState icon={<CalendarDays className="h-5 w-5" />} title="Dia livre" text="Nenhum compromisso ou tarefa registrado para este dia." action={<Button variant="soft" onClick={onCreate}><Plus className="h-4 w-4" /> Adicionar</Button>} />
       )}
       <div className="relative">
         {hours.map((h) => {
-          const evs = data.events.filter((e) => !e.event.all_day && zonedParts(e.start, tz).hour === h);
+          const evs = data.events.filter((e) => !e.event.all_day && hourOf(e.start) === h);
           const tks = data.tasks.filter((t) => t.due_at && !t.all_day && zonedParts(new Date(t.due_at), tz).hour === h);
           return (
             <div key={h} className="relative flex min-h-[48px] border-t border-line/60">
@@ -232,7 +243,7 @@ function DayView({ day, data, tz, now, onEvent, onTask, onCreate }: { day: Local
 function Upcoming({ events, tasks, tz, now, onEvent, onTask }: { events: EventInstance[]; tasks: Task[]; tz: string; now: Date; onEvent: (e: CalendarEvent) => void; onTask: (t: Task) => void }) {
   const items = [
     ...events.filter((e) => e.end >= now).map((e) => ({ key: e.key, at: e.start, el: <EventChip inst={e} tz={tz} onClick={() => onEvent(e.event)} /> })),
-    ...tasks.filter((t) => t.due_at && new Date(t.due_at) >= now).map((t) => ({ key: t.id, at: new Date(t.due_at!), el: <button onClick={() => onTask(t)} className="block w-full rounded-lg border border-violet/25 bg-violet/10 px-2 py-1 text-left text-xs cursor-pointer">{t.all_day ? '' : <span className="font-mono text-[10px] text-violet">{formatTimeSpoken(t.due_at!, tz)} </span>}{t.title}</button> })),
+    ...tasks.filter((t) => t.due_at && new Date(t.due_at) >= (t.all_day ? dayRangeUtc(localDateOf(now, tz), tz).start : now)).map((t) => ({ key: t.id, at: new Date(t.due_at!), el: <button onClick={() => onTask(t)} className="block w-full rounded-lg border border-violet/25 bg-violet/10 px-2 py-1 text-left text-xs cursor-pointer">{t.all_day ? '' : <span className="font-mono text-[10px] text-violet">{formatTimeSpoken(t.due_at!, tz)} </span>}{t.title}</button> })),
   ].sort((a, b) => a.at.getTime() - b.at.getTime());
   if (!items.length) return <Card><EmptyState icon={<CalendarDays className="h-5 w-5" />} title="Nada nos próximos 30 dias" text="Seus próximos compromissos aparecerão aqui." /></Card>;
   const groups = new Map<string, typeof items>();

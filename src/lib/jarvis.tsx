@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { runAgent, metaFrom, type AgentOutput, type Attachment } from '@/core/agent/agent.ts';
 import type { Conversation, ConversationMessage, Reminder } from '@/core/types.ts';
+import { buildBriefing } from '@/core/agent/tools.ts';
+import { localDateKey, localDateOf, zonedParts } from '@/core/time.ts';
 import { normalizeText } from '@/core/data/repo.ts';
 import { uuid } from '@/core/data/memoryRepo.ts';
 import { deviceCommand, readDevice } from './device.ts';
 import { startProactivity } from './proactivity.ts';
 import { useApp } from './app.tsx';
-import { listenOnce, premiumVoiceAvailable, speak, stopSpeaking, voiceSupport, WakeWordListener, type ListenHandle } from './voice.ts';
+import { listenOnce, premiumVoiceAvailable, primeSpeech, speak, stopSpeaking, voiceSupport, WakeWordListener, type ListenHandle } from './voice.ts';
 import { startInAppReminderLoop, syncNativeLocalNotifications } from './notifications.ts';
 
 export type CoreState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'executing' | 'success' | 'error';
@@ -26,10 +28,12 @@ interface JarvisState {
   busy: boolean;
   conversationReady: boolean;
   send(text: string, opts?: { voice?: boolean; attachments?: Attachment[] }): Promise<AgentOutput | null>;
-  confirmProposal(): Promise<void>;
+  confirmProposal(): Promise<AgentOutput | null>;
   cancelProposal(): Promise<void>;
   startListening(): void;
   stopListening(): void;
+  /** Dita um texto sem enviar ao assistente. */
+  dictate(onInterim?: (t: string) => void): ListenHandle;
   stopSpeaking(): void;
   listening: boolean;
   wakeActive: boolean;
@@ -46,6 +50,8 @@ interface JarvisState {
   setPaletteOpen(v: boolean): void;
 }
 
+const BRIEFING_KEY = 'jarvis:morning-briefing';
+
 const Ctx = createContext<JarvisState | null>(null);
 export function useJarvis() {
   const v = useContext(Ctx);
@@ -53,9 +59,26 @@ export function useJarvis() {
   return v;
 }
 
+/** Executa uma ação da tela e avisa quando ela falha: nenhum toque é perdido em silêncio. */
+export function useAttempt() {
+  const { toast } = useJarvis();
+  return useCallback(async (action: () => Promise<unknown>, failure = 'Não foi possível salvar') => {
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      toast({ title: failure, body: e instanceof Error ? e.message : 'Confira sua conexão e tente novamente.', tone: 'error' });
+      return false;
+    }
+  }, [toast]);
+}
+
 export function JarvisProvider({ children }: { children: ReactNode }) {
   const app = useApp();
   const { repo, prefs, status } = app;
+  // Referências sempre atuais: as ações abaixo ficam estáveis e a escuta por voz não reinicia a cada gravação.
+  const appRef = useRef(app);
+  appRef.current = app;
   const [core, setCore] = useState<CoreState>('idle');
   const [interim, setInterim] = useState('');
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -77,6 +100,9 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
   const wakeRef = useRef<WakeWordListener | null>(null);
   const convRef = useRef<Conversation | null>(null);
   convRef.current = conversation;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const opening = useRef<Promise<Conversation> | null>(null);
 
   const toast = useCallback((t: Omit<Toast, 'id'>) => {
     const id = uuid();
@@ -90,55 +116,91 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     window.setTimeout(() => setCore((c) => (c === s ? 'idle' : c)), ms);
   }, []);
 
-  // Carrega a conversa mais recente.
-  useEffect(() => {
-    if (status !== 'ready') return;
-    let alive = true;
-    (async () => {
+  /** Abre a conversa mais recente uma única vez; quem precisar dela espera a mesma abertura. */
+  const openConversation = useCallback(() => {
+    opening.current ??= (async () => {
       const convs = await repo.table('conversations').list({ order: [{ field: 'updated_at', asc: false }], limit: 1 });
-      if (!alive) return;
       const conv = convs[0] ?? (await repo.table('conversations').insert({ title: 'Conversa principal', state: null }));
-      const msgs = await repo.table('conversation_messages').list({ eq: { conversation_id: conv.id }, order: [{ field: 'created_at', asc: true }] });
-      if (!alive) return;
+      // As 80 mais recentes, da última para a primeira: o banco nunca corta as mensagens novas.
+      const msgs = await repo.table('conversation_messages').list({ eq: { conversation_id: conv.id }, order: [{ field: 'created_at', asc: false }], limit: 80 });
+      convRef.current = conv;
       setConversation(conv);
-      setMessages(msgs.slice(-80));
-    })().catch(() => {
-      if (alive) toast({ title: 'Falha ao carregar a conversa', body: 'Recarregue a página para tentar novamente.', tone: 'error' });
+      setMessages(msgs.reverse());
+      return conv;
+    })().catch((e) => {
+      opening.current = null; // permite nova tentativa
+      throw e;
     });
-    return () => {
-      alive = false;
-    };
-  }, [status, repo, toast]);
-
-  const newConversation = useCallback(async () => {
-    const conv = await repo.table('conversations').insert({ title: 'Nova conversa', state: null });
-    setConversation(conv);
-    setMessages([]);
+    return opening.current;
   }, [repo]);
 
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const open = () => {
+      if (convRef.current) return;
+      openConversation().catch(() => toast({ title: 'Não foi possível abrir a conversa', body: 'Vou tentar de novo quando a conexão voltar.', tone: 'error' }));
+    };
+    open();
+    window.addEventListener('online', open);
+    return () => window.removeEventListener('online', open);
+  }, [status, openConversation, toast]);
+
+  const newConversation = useCallback(async () => {
+    try {
+      const conv = await repo.table('conversations').insert({ title: 'Nova conversa', state: null });
+      convRef.current = conv;
+      setConversation(conv);
+      setMessages([]);
+    } catch (e) {
+      toast({ title: 'Não foi possível criar a conversa', body: e instanceof Error ? e.message : String(e), tone: 'error' });
+    }
+  }, [repo, toast]);
+
   const memories = useCallback(async (text: string) => {
-    if (!prefs.memory_enabled) return [];
+    if (!appRef.current.prefs.memory_enabled) return [];
     const rows = await repo.table('user_memories').list({ eq: { active: true }, order: [{ field: 'updated_at', asc: false }], limit: 25 });
     const words = new Set(normalizeText(text).match(/\p{L}{4,}/gu));
     return rows.filter((m) => m.category === 'tratamento' || normalizeText(m.content).match(/\p{L}{4,}/gu)?.some((word) => words.has(word)))
       .slice(0, 5).map((m) => m.content.slice(0, 300));
-  }, [repo, prefs.memory_enabled]);
+  }, [repo]);
+
+  const resumeWake = useCallback(() => {
+    if (!listenRef.current && !sending.current) wakeRef.current?.resume();
+  }, []);
+
+  /** Lê a resposta em voz alta sem prender a tela: já dá para digitar ou confirmar enquanto ela toca. */
+  const speakReply = useCallback(async (text: string) => {
+    const { tts_enabled, tts_rate, tts_voice } = appRef.current.prefs;
+    if (tts_enabled && (voiceSupport.tts() || premiumVoiceAvailable())) {
+      setCore('speaking');
+      await speak(text, { rate: tts_rate, voice: tts_voice, onBoundary: () => { level.current = 0.5; } }).catch(() => {});
+      level.current = 0;
+      setCore((c) => (c === 'speaking' ? 'idle' : c));
+    }
+    resumeWake();
+  }, [resumeWake]);
 
   const send = useCallback(
     async (text: string, opts: { voice?: boolean; attachments?: Attachment[] } = {}) => {
       const clean = text.trim();
-      if (!clean || sending.current) return null;
-      const conv = convRef.current;
-      if (!conv) return null;
+      if (!clean) return null;
+      if (sending.current) {
+        // Nunca descarta um pedido em silêncio.
+        toast({ title: 'Ainda estou concluindo o pedido anterior', body: `Repita em instantes: “${clean.slice(0, 80)}”`, tone: 'info' });
+        return null;
+      }
+      let spoken = '';
       sending.current = true;
       setBusy(true);
       setCore('thinking');
       stopSpeaking();
       try {
+        const conv = convRef.current ?? (await openConversation());
+        const { toolCtx, llm } = appRef.current;
         const label = opts.attachments?.length ? `${clean}\n📎 ${opts.attachments.map((a) => a.name).join(', ')}` : clean;
         const userMsg = await repo.table('conversation_messages').insert({ conversation_id: conv.id, role: 'user', content: label.slice(0, 20000), meta: null });
         setMessages((m) => [...m, userMsg]);
-        const history = messages.slice(-10).map((m) => ({ role: m.role === 'user' ? ('user' as const) : ('assistant' as const), content: m.content.slice(0, 2000) }));
+        const history = messagesRef.current.filter((m) => m.id !== userMsg.id).slice(-10).map((m) => ({ role: m.role === 'user' ? ('user' as const) : ('assistant' as const), content: m.content.slice(0, 2000) }));
         let out: AgentOutput;
         if (!opts.attachments?.length && deviceCommand(clean)) {
           const info = await readDevice();
@@ -148,10 +210,10 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
           };
         } else out = await runAgent({
           text: clean,
-          ctx: app.toolCtx(opts.voice ? 'voice' : 'ai'),
+          ctx: toolCtx(opts.voice ? 'voice' : 'ai'),
           state: conv.state,
           history,
-          llm: app.llm,
+          llm,
           loadMemories: () => memories(clean),
           onExecution: (running) => setCore(running ? 'executing' : 'thinking'),
           requestId: userMsg.id,
@@ -162,16 +224,12 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         const asst = await repo.table('conversation_messages').insert({ conversation_id: conv.id, role: 'assistant', content: out.reply.slice(0, 20000), meta: metaFrom(out) });
         setMessages((m) => [...m, asst]);
         const updated = await repo.table('conversations').update(conv.id, { state: out.state, title: conv.title === 'Nova conversa' ? clean.slice(0, 60) : conv.title });
+        convRef.current = updated;
         setConversation(updated);
         if (out.error) flash('error', 2500);
         else if (out.actions.some((a) => a.ok)) flash('success');
         else setCore('idle');
-        if (opts.voice && prefs.tts_enabled && (voiceSupport.tts() || premiumVoiceAvailable())) {
-          setCore('speaking');
-          await speak(out.reply, { rate: prefs.tts_rate, voice: prefs.tts_voice, onBoundary: () => { level.current = 0.5; } });
-          level.current = 0;
-          setCore((c) => (c === 'speaking' ? 'idle' : c));
-        }
+        if (opts.voice) spoken = out.reply;
         syncNativeLocalNotifications(repo).catch(() => {});
         return out;
       } catch (e) {
@@ -181,22 +239,24 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
       } finally {
         sending.current = false;
         setBusy(false);
-        if (!listenRef.current) wakeRef.current?.resume();
+        if (spoken) void speakReply(spoken);
+        else resumeWake();
       }
     },
-    [repo, messages, app, memories, prefs.tts_enabled, prefs.tts_rate, prefs.tts_voice, flash, toast],
+    [repo, openConversation, memories, speakReply, resumeWake, flash, toast],
   );
 
-  const confirmProposal = useCallback(async () => {
-    await send('Sim, pode executar.');
-  }, [send]);
+  const confirmProposal = useCallback(() => send('Sim, pode executar.'), [send]);
   const cancelProposal = useCallback(async () => {
     await send('Não, cancele.');
   }, [send]);
 
   const startListening = useCallback(() => {
     if (listenRef.current) return;
+    if (!appRef.current.prefs.voice_enabled) return toast({ title: 'Voz desativada', body: 'Ative em Configurações → Voz para falar com o JARVIS.', tone: 'info' });
+    if (sending.current) return toast({ title: 'Ainda estou concluindo o pedido anterior', tone: 'info' });
     stopSpeaking();
+    primeSpeech();
     wakeRef.current?.pause();
     setListening(true);
     setCore('listening');
@@ -205,23 +265,37 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     listenRef.current = h;
     h.result
       .then(async (text) => {
-        listenRef.current = null;
+        if (listenRef.current === h) listenRef.current = null;
         setListening(false);
         setInterim('');
         if (text) await send(text, { voice: true });
         else {
           setCore('idle');
-          wakeRef.current?.resume();
+          resumeWake();
         }
       })
       .catch((e) => {
-        listenRef.current = null;
+        if (listenRef.current === h) listenRef.current = null;
         setListening(false);
         flash('error', 2500);
         toast({ title: 'Microfone', body: e instanceof Error ? e.message : String(e), tone: 'error' });
-        wakeRef.current?.resume();
+        resumeWake();
       });
-  }, [send, flash, toast]);
+  }, [send, resumeWake, flash, toast]);
+
+  /** Dita um texto sem enviar (captura rápida, notas), com a palavra de ativação pausada. */
+  const dictate = useCallback((onInterim?: (t: string) => void): ListenHandle => {
+    listenRef.current?.abort();
+    stopSpeaking();
+    wakeRef.current?.pause();
+    const h = listenOnce({ onInterim });
+    listenRef.current = h;
+    const result = h.result.finally(() => {
+      if (listenRef.current === h) listenRef.current = null;
+      resumeWake();
+    });
+    return { ...h, result };
+  }, [resumeWake]);
 
   const stopListening = useCallback(() => listenRef.current?.stop(), []);
 
@@ -230,8 +304,8 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     if (status !== 'ready' || !prefs.voice_enabled || !prefs.wake_word_enabled) return;
     const w = new WakeWordListener(
       (rest) => {
-        if (rest.split(/\s+/).length >= 2) send(rest, { voice: true });
-        else startListening();
+        if (rest.split(/\s+/).length < 2) startListening();
+        else send(rest, { voice: true }).then((out) => out || resumeWake());
       },
       setWakeActive,
     );
@@ -242,22 +316,43 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
       w.stop();
       wakeRef.current = null;
     };
-  }, [status, prefs.voice_enabled, prefs.wake_word_enabled, send, startListening]);
+  }, [status, prefs.voice_enabled, prefs.wake_word_enabled, send, startListening, resumeWake]);
 
   // Lembretes com o app aberto.
   useEffect(() => {
     if (status !== 'ready') return;
-    const stop = startInAppReminderLoop(repo, (r: Reminder) => {
+    const stop = startInAppReminderLoop(repo, prefs.timezone, (r: Reminder) => {
       toast({ title: `⏰ ${r.title}`, body: r.body ?? undefined, tone: 'reminder' });
     });
     syncNativeLocalNotifications(repo).catch(() => {});
     return stop;
-  }, [status, repo, toast]);
+  }, [status, repo, prefs.timezone, toast]);
 
   useEffect(() => {
     if (status !== 'ready') return;
     return startProactivity(repo, prefs.timezone, (title, body) => toast({ title, body, tone: 'info' }));
   }, [status, repo, prefs.timezone, toast]);
+
+  // Briefing da manhã: uma vez por dia, na primeira abertura entre 5h e meio-dia.
+  useEffect(() => {
+    if (status !== 'ready' || !prefs.morning_briefing) return;
+    const greet = async () => {
+      const now = new Date();
+      const { hour } = zonedParts(now, prefs.timezone);
+      const key = localDateKey(localDateOf(now, prefs.timezone));
+      if (document.visibilityState !== 'visible' || hour < 5 || hour >= 12 || localStorage.getItem(BRIEFING_KEY) === key) return;
+      localStorage.setItem(BRIEFING_KEY, key);
+      try {
+        const b = await buildBriefing(appRef.current.toolCtx(), key);
+        toast({ title: b.greeting, body: b.facts.join(' '), tone: 'reminder' });
+      } catch {
+        localStorage.removeItem(BRIEFING_KEY); // sem rede agora: tenta de novo na próxima abertura
+      }
+    };
+    greet();
+    document.addEventListener('visibilitychange', greet);
+    return () => document.removeEventListener('visibilitychange', greet);
+  }, [status, prefs.morning_briefing, prefs.timezone, toast]);
 
   // Atalhos de teclado globais.
   useEffect(() => {
@@ -283,14 +378,14 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<JarvisState>(
     () => ({
-      core, level, interim, messages, busy, conversationReady: Boolean(conversation), send, confirmProposal, cancelProposal, startListening, stopListening,
+      core, level, interim, messages, busy, conversationReady: Boolean(conversation), send, confirmProposal, cancelProposal, startListening, stopListening, dictate,
       stopSpeaking: () => {
         stopSpeaking();
         setCore('idle');
       },
       listening, wakeActive, newConversation, toasts, toast, dismissToast, captureOpen, setCaptureOpen, openCapture, capturePrefill, paletteOpen, setPaletteOpen,
     }),
-    [core, interim, messages, conversation, busy, send, confirmProposal, cancelProposal, startListening, stopListening, listening, wakeActive, newConversation, toasts, toast, dismissToast, captureOpen, openCapture, capturePrefill, paletteOpen],
+    [core, interim, messages, conversation, busy, send, confirmProposal, cancelProposal, startListening, stopListening, dictate, listening, wakeActive, newConversation, toasts, toast, dismissToast, captureOpen, openCapture, capturePrefill, paletteOpen],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

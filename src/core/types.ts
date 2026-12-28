@@ -81,6 +81,8 @@ export interface Reminder extends BaseRow {
   title: string;
   body: string | null;
   remind_at: string;
+  /** Antecedência em minutos; preenchida só em compromissos recorrentes, para agendar o próximo aviso. */
+  minutes_before: number | null;
   status: ReminderStatus;
   attempts: number;
   last_error: string | null;

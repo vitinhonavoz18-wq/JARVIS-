@@ -32,8 +32,11 @@ export function eventInstances(events: CalendarEvent[], from: LocalDate, to: Loc
     const anchor = localDateOf(s, tz);
     const p = zonedParts(s, tz);
     const dur = e.getTime() - s.getTime();
-    for (const d of expandOccurrences(ev.recurrence, anchor, from, to, ev.recurrence_exdates ?? [])) {
+    // Começa antes do intervalo para incluir ocorrências que atravessam a meia-noite.
+    const first = addDaysLocal(from, -Math.ceil(dur / 86_400_000));
+    for (const d of expandOccurrences(ev.recurrence, anchor, first, to, ev.recurrence_exdates ?? [])) {
       const st = zonedToUtc(d.year, d.month, d.day, p.hour, p.minute, tz);
+      if (localDateKey(d) < localDateKey(from) && st.getTime() + dur <= rangeStart) continue;
       out.push({ event: ev, start: st, end: new Date(st.getTime() + dur), key: `${ev.id}:${localDateKey(d)}` });
     }
   }

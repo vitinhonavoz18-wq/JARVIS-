@@ -9,6 +9,7 @@ import { useApp } from '@/lib/app.tsx';
 import { useJarvis } from '@/lib/jarvis.tsx';
 import { useOnline } from '@/lib/hooks.ts';
 import { cn } from '@/lib/cn.ts';
+import { ErrorBoundary } from '@/components/ErrorBoundary.tsx';
 import { QuickCapture } from '@/components/QuickCapture.tsx';
 import { CommandPalette } from '@/components/CommandPalette.tsx';
 
@@ -240,7 +241,7 @@ export function AppShell() {
               transition={{ duration: 0.15, ease: 'easeOut' }}
               className="pb-nav mx-auto w-full max-w-7xl px-4 pt-5 md:px-8 md:pt-8"
             >
-              <Outlet />
+              <ErrorBoundary><Outlet /></ErrorBoundary>
             </motion.div>
           </AnimatePresence>
         </main>

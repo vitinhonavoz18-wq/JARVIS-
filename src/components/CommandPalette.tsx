@@ -21,6 +21,7 @@ export function CommandPalette() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!paletteOpen) {
@@ -33,18 +34,29 @@ export function CommandPalette() {
     const term = q.trim();
     if (term.length < 2) {
       setHits([]);
+      setLoading(false);
+      setFailed(false);
       return;
     }
     setLoading(true);
+    let current = true; // uma busca antiga e lenta não sobrescreve o resultado da mais nova
     const id = window.setTimeout(async () => {
       try {
-        setHits(await globalSearch(app.toolCtx(), term, 12));
+        const found = await globalSearch(app.toolCtx(), term, 12);
+        if (!current) return;
+        setFailed(false);
+        setHits(found);
         setSel(0);
+      } catch {
+        if (current) setFailed(true);
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     }, 180);
-    return () => window.clearTimeout(id);
+    return () => {
+      current = false;
+      window.clearTimeout(id);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, app.version]);
 
@@ -91,7 +103,7 @@ export function CommandPalette() {
           <ul className="max-h-[55vh] overflow-y-auto scroll-thin p-2" role="listbox">
             {q.trim().length >= 2 && !loading && !hits.length && (
               <li className="px-3 py-6 text-center text-sm text-muted">
-                Nada encontrado nos seus registros. <span className="text-cyan">Enter</span> envia como comando ao JARVIS.
+                {failed ? 'Não foi possível pesquisar agora. Confira sua conexão.' : 'Nada encontrado nos seus registros.'} <span className="text-cyan">Enter</span> envia como comando ao JARVIS.
               </li>
             )}
             {items.map((it, i) => {

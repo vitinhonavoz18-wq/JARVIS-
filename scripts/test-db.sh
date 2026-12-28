@@ -18,12 +18,15 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   "${PSQL[@]}" -f "$f"
 done
 echo "Migration aplicada."
+"${PSQL[@]}" -f "$ROOT/supabase/tests/lembretes_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/rls_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/rls_v2_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/memory_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/muse_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/operacao_test.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/tests/muse_jobs_test.sql"
+"${PSQL[@]}" -f "$ROOT/supabase/rollback/20261228000008_down.sql"
+"${PSQL[@]}" -c "do \$\$ begin assert not exists (select 1 from information_schema.columns where table_name = 'reminders' and column_name = 'minutes_before'); end \$\$;"
 "${PSQL[@]}" -f "$ROOT/supabase/rollback/20261223000007_down.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/rollback/20261222000006_down.sql"
 # A reversão da integração com o Muse e a da 2.0 removem só o que criaram e podem ser reaplicadas.
@@ -40,6 +43,7 @@ echo "REVERSÃO DO MEMORY ENGINE OK"
 "${PSQL[@]}" -f "$ROOT/supabase/migrations/20261221000005_muse_integration.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/migrations/20261222000006_operacao_servidor.sql"
 "${PSQL[@]}" -f "$ROOT/supabase/migrations/20261223000007_muse_jobs.sql"
+"${PSQL[@]}" -f "$ROOT/supabase/migrations/20261228000008_lembretes_recorrentes.sql"
 # Com contas já existentes (como em produção) a migration nasce com o cadastro FECHADO.
 "${PSQL[@]}" -c "do \$\$ begin assert (select locked from public.owner_lock), 'cadastro deveria nascer fechado com usuários existentes'; end \$\$;"
 echo "REVERSÃO E REAPLICAÇÃO DA 2.0 E DA INTEGRAÇÃO COM O MUSE OK"

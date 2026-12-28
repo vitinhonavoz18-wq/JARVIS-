@@ -10,6 +10,9 @@ import { adminClient, json, log } from '../_shared/http.ts';
 import { getSecret, processQueue } from '../_shared/automation.ts';
 import { processMuseOutbox, scanMuseEvents, type OutboxDeps } from '../_shared/muse/outbox.ts';
 import { safeFetch } from '../_shared/ssrf.ts';
+import { SupabaseRepo } from '../../../src/core/data/supabaseRepo.ts';
+import { scheduleNextEventReminder } from '../../../src/core/agent/reminders.ts';
+import type { EntityType } from '../../../src/core/types.ts';
 
 const CRON_SECRET = Deno.env.get('CRON_SECRET');
 const VAPID_PUBLIC = Deno.env.get('VAPID_PUBLIC_KEY');
@@ -19,7 +22,7 @@ const MAX_ATTEMPTS = 5;
 
 if (VAPID_PUBLIC && VAPID_PRIVATE) webpush.setVapidDetails(Deno.env.get('VAPID_SUBJECT') ?? 'mailto:admin@example.com', VAPID_PUBLIC, VAPID_PRIVATE);
 
-interface Reminder { id: string; user_id: string; title: string; body: string | null; remind_at: string; attempts: number; entity_type: string; entity_id: string | null }
+interface Reminder { id: string; user_id: string; title: string; body: string | null; remind_at: string; attempts: number; entity_type: EntityType; entity_id: string | null; minutes_before: number | null }
 interface Device { id: string; platform: 'web' | 'android' | 'ios'; token: string }
 interface Prefs { user_id: string; timezone: string; quiet_hours_start: string | null; quiet_hours_end: string | null }
 
@@ -135,6 +138,10 @@ Deno.serve(async (req) => {
   const prefMap = new Map((prefs ?? []).map((p: Prefs) => [p.user_id, p]));
 
   const stats = { sent: 0, deferred: 0, retry: 0, failed: 0, noDevice: 0 };
+  // Compromisso recorrente: encerrado este aviso, agenda o da próxima ocorrência.
+  const scheduleNext = (r: Reminder) =>
+    scheduleNextEventReminder(new SupabaseRepo(db, r.user_id), r, now, prefMap.get(r.user_id)?.timezone || 'America/Bahia')
+      .catch((e) => log('reminder_next_error', { error: String(e).slice(0, 200) }));
   for (const r of reminders) {
     const until = quietUntil(now, prefMap.get(r.user_id));
     if (until) {
@@ -147,6 +154,7 @@ Deno.serve(async (req) => {
       // Sem aparelho com push: o aviso aparece quando o app estiver aberto.
       await db.from('reminder_deliveries').insert({ user_id: r.user_id, reminder_id: r.id, channel: 'in_app', status: 'skipped', error: 'nenhum aparelho com push ativo' });
       await db.from('reminders').update({ status: 'sent', sent_at: now.toISOString(), last_error: 'sem push: entregue apenas no app' }).eq('id', r.id);
+      await scheduleNext(r);
       stats.noDevice++;
       continue;
     }
@@ -167,9 +175,11 @@ Deno.serve(async (req) => {
     }
     if (anyOk) {
       await db.from('reminders').update({ status: 'sent', sent_at: now.toISOString(), last_error: null }).eq('id', r.id);
+      await scheduleNext(r);
       stats.sent++;
     } else if (r.attempts >= MAX_ATTEMPTS) {
       await db.from('reminders').update({ status: 'failed', last_error: lastErr }).eq('id', r.id);
+      await scheduleNext(r);
       stats.failed++;
     } else {
       // Nova tentativa com espera crescente (1, 2, 4, 8 min).

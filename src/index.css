@@ -142,6 +142,11 @@ html[data-diag~='nogrid'] body { background-image: none !important; }
 html[data-diag~='noglow'] .glow-border { background: var(--surface) !important; border-color: var(--color-line) !important; }
 html[data-diag~='noanim'] *, html[data-diag~='noanim'] *::before, html[data-diag~='noanim'] *::after { animation: none !important; transition: none !important; }
 
+/* No iPhone, focar um campo com letra menor que 16px aproxima a tela inteira e ela não volta sozinha. */
+@media (pointer: coarse) {
+  :where(input:not(.text-2xl), textarea, select) { font-size: 16px; }
+}
+
 /* Editor de notas */
 .ProseMirror { outline: none; min-height: 50vh; line-height: 1.7; }
 .ProseMirror p { margin: 0.4em 0; }

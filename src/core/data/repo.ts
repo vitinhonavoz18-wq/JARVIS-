@@ -47,7 +47,7 @@ export const DEFAULTS: { [K in TableName]?: Partial<TableMap[K]> } = {
     description: null, all_day: false, location: null, participants: [], recurrence: null, recurrence_exdates: [], series_id: null, project_id: null,
     external_id: null, deleted_at: null, source: 'manual',
   },
-  reminders: { entity_type: 'custom', entity_id: null, body: null, status: 'pending', attempts: 0, last_error: null, sent_at: null },
+  reminders: { entity_type: 'custom', entity_id: null, body: null, minutes_before: null, status: 'pending', attempts: 0, last_error: null, sent_at: null },
   projects: { description: null, objective: null, status: 'active', priority: 'medium', due_date: null, color: null, deleted_at: null },
   routines: { description: null, category: null, days: [], time: null, target_per_week: 3, reminder_enabled: true, active: true },
   focus_sessions: { task_id: null, project_id: null, ended_at: null, paused_at: null, paused_seconds: 0, status: 'active' },

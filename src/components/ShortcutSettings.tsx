@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Smartphone, Copy, Check, KeyRound, Trash2, Apple, Bot } from 'lucide-react';
 import { useApp } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { supabase } from '@/lib/supabase.ts';
 import { commandEndpoint, generateToken, sha256Hex } from '@/lib/shortcutTokens.ts';
 import { formatRelativeDay } from '@/core/time.ts';
@@ -28,6 +28,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
 export function ShortcutSettings() {
   const app = useApp();
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const endpoint = commandEndpoint();
   const [tokens, setTokens] = useState<TokenRow[]>([]);
   const [name, setName] = useState('iPhone');
@@ -37,12 +38,13 @@ export function ShortcutSettings() {
 
   const load = useCallback(async () => {
     if (!supabase) return;
-    const { data } = await supabase.from('api_tokens').select('id,name,token_prefix,last_used_at,created_at,revoked_at').eq('kind', 'shortcut').is('revoked_at', null).order('created_at', { ascending: false });
+    const { data, error } = await supabase.from('api_tokens').select('id,name,token_prefix,last_used_at,created_at,revoked_at').eq('kind', 'shortcut').is('revoked_at', null).order('created_at', { ascending: false });
+    if (error) throw new Error(error.message);
     setTokens(data ?? []);
   }, []);
   useEffect(() => {
-    load();
-  }, [load]);
+    void attempt(load, 'Não foi possível listar as chaves');
+  }, [load, attempt]);
 
   if (app.mode === 'local' || !supabase || !endpoint) {
     return (
@@ -71,8 +73,12 @@ export function ShortcutSettings() {
 
   const revoke = async (t: TokenRow) => {
     if (!window.confirm(`Revogar a chave “${t.name}”? Os atalhos que usam essa chave param de funcionar na hora.`)) return;
-    await supabase!.from('api_tokens').update({ revoked_at: new Date().toISOString() }).eq('id', t.id);
-    await load();
+    // Uma chave que parece revogada mas continua valendo é um risco: a falha precisa aparecer.
+    await attempt(async () => {
+      const { error } = await supabase!.from('api_tokens').update({ revoked_at: new Date().toISOString() }).eq('id', t.id);
+      if (error) throw new Error(error.message);
+      await load();
+    }, 'A chave NÃO foi revogada');
   };
 
   const token = created ?? 'SUA_CHAVE';

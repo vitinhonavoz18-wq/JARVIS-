@@ -6,7 +6,7 @@ import { RUN_STATUS_LABEL, validateInput } from '@/core/integration/services.ts'
 import { buildWorkflowDraft } from '@/core/integration/workflowBuilder.ts';
 import { formatRelativeDay, formatTimeSpoken } from '@/core/time.ts';
 import { useApp, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { useNow } from '@/lib/hooks.ts';
 import { gateway } from '@/lib/integrationServices.ts';
 import { Badge, Button, Card, CardHeader, Dialog, EmptyState, Field, Input, PageHeader, Segmented, Select, Switch, Textarea } from '@/components/ui/index.tsx';
@@ -24,6 +24,7 @@ const riskTone = (r: Risk) => (r === 'read' ? 'success' : r === 'reversible' ? '
 export default function AutomationStudio() {
   const app = useApp();
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const now = useNow(30_000);
   const cloud = app.mode === 'cloud';
   const conns = useRows('automation_connections', { order: [{ field: 'name' }] });
@@ -139,7 +140,7 @@ export default function AutomationStudio() {
               return (
                 <div key={a.id} className={cn('rounded-xl border border-line p-3', !a.enabled && 'opacity-50')}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <button onClick={() => app.repo.table('automations').update(a.id, { is_shortcut: !a.is_shortcut })} aria-label={a.is_shortcut ? 'Remover atalho' : 'Criar atalho'} className="cursor-pointer"><Star className={cn('h-4 w-4', a.is_shortcut ? 'fill-warn text-warn' : 'text-muted')} /></button>
+                    <button onClick={() => attempt(() => app.repo.table('automations').update(a.id, { is_shortcut: !a.is_shortcut }))} aria-label={a.is_shortcut ? 'Remover atalho' : 'Criar atalho'} className="cursor-pointer"><Star className={cn('h-4 w-4', a.is_shortcut ? 'fill-warn text-warn' : 'text-muted')} /></button>
                     <p className="font-medium">{a.name}</p>
                     <Badge tone={riskTone(a.risk)}>{RISK_LABEL[a.risk]}</Badge>
                     <Badge>{a.mode === 'sync' ? 'síncrona' : 'assíncrona'}</Badge>

@@ -12,7 +12,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
       disabled={disabled || loading}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-all duration-200 select-none disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98] cursor-pointer',
-        size === 'sm' && 'h-8 px-3 text-sm',
+        size === 'sm' && 'h-8 pointer-coarse:h-10 px-3 text-sm',
         size === 'md' && 'h-10 px-4 text-sm',
         size === 'icon' && 'h-10 w-10',
         variant === 'primary' && 'bg-gradient-to-r from-tech to-cyan text-void shadow-[0_0_24px_-6px_rgb(0_217_255/0.6)] hover:shadow-[0_0_32px_-4px_rgb(0_217_255/0.8)] hover:brightness-110',
@@ -203,7 +203,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
           }}
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
-          className={cn('rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer', value === o.value ? 'bg-cyan/15 text-cyan shadow-[inset_0_0_0_1px_rgb(0_217_255/0.3)]' : 'text-muted hover:text-ink')}
+          className={cn('rounded-lg px-3 py-1.5 pointer-coarse:py-2.5 text-xs font-medium transition cursor-pointer', value === o.value ? 'bg-cyan/15 text-cyan shadow-[inset_0_0_0_1px_rgb(0_217_255/0.3)]' : 'text-muted hover:text-ink')}
         >
           {o.label}
         </button>

@@ -441,6 +441,33 @@ Deno.test('exclusão exige confirmação aprovada, de uso único, presa à açã
   eq(r8.json.replayed, true);
 });
 
+Deno.test('excluir, cancelar ou remarcar pelo Muse leva os lembretes junto (nada de aviso de item excluído)', async () => {
+  const k = await kit();
+  const day = 86_400_000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const due = Math.ceil(Date.now() / day + 2) * day;
+  const item = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
+  const task = (n: number, title: string) => ({ id: item(n), user_id: OWNER, title, status: 'todo', due_at: iso(due), all_day: false, deleted_at: null });
+  k.db.seed('tasks', [task(1, 'Excluir'), task(2, 'Cancelar'), task(3, 'Remarcar')]);
+  k.db.seed('calendar_events', [{ id: item(4), user_id: OWNER, title: 'Evento', start_at: iso(due), end_at: iso(due + 3600_000), all_day: false, deleted_at: null }]);
+  k.db.seed('reminders', [1, 2, 3, 4].map((n) => ({ id: `r${n}`, user_id: OWNER, entity_id: item(n), title: 'Aviso', status: 'pending', remind_at: iso(due - 1800_000) })));
+  const reminder = (n: number) => k.db.T('reminders').find((r) => r.id === `r${n}`)!;
+  const remove = async (path: string, idem: string) => {
+    const ask = await k.call('DELETE', path, { idem: `${idem}-a` });
+    const cid = ask.json.error.details.confirmation.id as string;
+    await approve(k, cid);
+    eq((await k.call('DELETE', path, { idem: `${idem}-b`, headers: { 'X-Confirmation-Id': cid } })).status, 201);
+  };
+  await remove(`/v1/tasks/${item(1)}`, 'idem-rem-0001');
+  eq(reminder(1).status, 'cancelled');
+  eq((await k.call('PATCH', `/v1/tasks/${item(2)}`, { body: { status: 'cancelled' }, idem: 'idem-rem-0002' })).status, 201);
+  eq(reminder(2).status, 'cancelled');
+  eq((await k.call('PATCH', `/v1/tasks/${item(3)}`, { body: { due_at: iso(due + day) }, idem: 'idem-rem-0003' })).status, 201);
+  eq([reminder(3).status, reminder(3).remind_at], ['pending', iso(due + day - 1800_000)]);
+  await remove(`/v1/events/${item(4)}`, 'idem-rem-0004');
+  eq(reminder(4).status, 'cancelled');
+});
+
 Deno.test('alteração em massa exige confirmação e é tudo-ou-nada', async () => {
   const k = await kit();
   const ids = [1, 2, 3].map((i) => `0000000${i}-0000-4000-8000-000000000000`);

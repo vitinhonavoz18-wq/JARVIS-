@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Pause, Play, CheckCircle2, Target, X } from 'lucide-react';
+import { ChevronDown, Pause, Play, CheckCircle2, Target, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useApp, useRows } from '@/lib/app.tsx';
-import { useJarvis } from '@/lib/jarvis.tsx';
+import { useAttempt, useJarvis } from '@/lib/jarvis.tsx';
 import { useNow } from '@/lib/hooks.ts';
 import { executeCall } from '@/core/agent/agent.ts';
 import { focusSeconds } from '@/core/agent/insights.ts';
@@ -13,6 +14,7 @@ import { cn } from '@/lib/cn.ts';
 export default function Focus() {
   const app = useApp();
   const { toast } = useJarvis();
+  const attempt = useAttempt();
   const now = useNow(1000);
   const active = useRows('focus_sessions', { in: { status: ['active', 'paused'] }, limit: 1 });
   const history = useRows('focus_sessions', { in: { status: ['completed', 'cancelled'] }, order: [{ field: 'started_at', asc: false }], limit: 12 });
@@ -38,17 +40,17 @@ export default function Focus() {
     }
   }, [s, remaining, toast]);
 
-  const start = async () => {
+  const start = () => attempt(async () => {
     const r = await executeCall(app.toolCtx('manual'), { tool: 'start_focus_session', input: { minutes, title: title || undefined, project: project || undefined, task: task || undefined } });
     if (!r.ok) toast({ title: 'Erro', body: r.message, tone: 'error' });
-  };
-  const pause = () => s && app.repo.table('focus_sessions').update(s.id, s.status === 'paused'
+  }, 'Não foi possível iniciar o foco');
+  const pause = () => s && attempt(() => app.repo.table('focus_sessions').update(s.id, s.status === 'paused'
     ? { status: 'active', paused_at: null, paused_seconds: s.paused_seconds + Math.round((Date.now() - new Date(s.paused_at!).getTime()) / 1000) }
-    : { status: 'paused', paused_at: new Date().toISOString() });
-  const stop = async (status: 'completed' | 'cancelled') => {
+    : { status: 'paused', paused_at: new Date().toISOString() }));
+  const stop = (status: 'completed' | 'cancelled') => attempt(async () => {
     const r = await executeCall(app.toolCtx('manual'), { tool: 'stop_focus_session', input: { status } });
     toast({ title: r.message, tone: r.ok ? 'success' : 'error' });
-  };
+  });
 
   if (s) {
     const r = 140;
@@ -57,7 +59,11 @@ export default function Focus() {
     const ss = String(remaining % 60).padStart(2, '0');
     return (
       <div className="fixed inset-0 z-focus flex flex-col items-center justify-center overflow-y-auto bg-void px-4 py-[calc(var(--safe-top)+1rem)]">
-        <p className="label-tech">Mission Mode · {s.status === 'paused' ? 'pausado' : 'em foco'}</p>
+        {/* No app instalado (iPhone) não há botão de voltar: o foco continua contando em segundo plano. */}
+        <Link to="/" className="absolute left-3 top-[calc(var(--safe-top)+0.75rem)] inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm text-muted hover:text-ink">
+          <ChevronDown className="h-4 w-4" /> Minimizar
+        </Link>
+        <p className="label-tech mt-8 md:mt-0">Mission Mode · {s.status === 'paused' ? 'pausado' : 'em foco'}</p>
         <h1 className="mt-2 max-w-xl text-center font-display text-2xl md:text-3xl font-semibold">{s.title}</h1>
         <motion.div className="relative my-8" animate={{ scale: s.status === 'paused' ? 0.97 : 1 }}>
           <svg width="320" height="320" viewBox="0 0 320 320" className="max-w-[80vw] h-auto" role="img" aria-label={`Restam ${mm} minutos e ${ss} segundos`}>
@@ -77,7 +83,7 @@ export default function Focus() {
             {subtasks.data!.map((st) => (
               <li key={st.id}>
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={st.done} onChange={() => app.repo.table('task_subtasks').update(st.id, { done: !st.done })} className="h-4 w-4 accent-cyan-400" />
+                  <input type="checkbox" checked={st.done} onChange={() => attempt(() => app.repo.table('task_subtasks').update(st.id, { done: !st.done }))} className="h-4 w-4 accent-cyan-400" />
                   <span className={cn(st.done && 'line-through text-muted')}>{st.title}</span>
                 </label>
               </li>

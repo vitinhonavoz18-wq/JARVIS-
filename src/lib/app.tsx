@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import type { Session } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import type { Repo, Query } from '@/core/data/repo.ts';
 import { MemoryRepo } from '@/core/data/memoryRepo.ts';
 import { SupabaseRepo } from '@/core/data/supabaseRepo.ts';
@@ -12,6 +12,8 @@ import { supabase } from './supabase.ts';
 import { localAdapter } from './localStore.ts';
 import { observable } from './observableRepo.ts';
 import { cloudServices } from './integrationServices.ts';
+import { clearAllDrafts } from './drafts.ts';
+import { disablePush } from './notifications.ts';
 
 export const LOCAL_USER_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -41,8 +43,9 @@ export const queryClient = new QueryClient({
 });
 
 interface AppState {
-  status: 'loading' | 'signed_out' | 'ready' | 'error';
-  retryPreferences(): void;
+  status: 'loading' | 'signed_out' | 'unreachable' | 'ready' | 'error';
+  /** Tenta de novo restaurar a sessão e carregar as preferências. */
+  retry(): void;
   mode: 'local' | 'cloud';
   repo: Repo;
   session: Session | null;
@@ -84,7 +87,7 @@ const cloudLlm: LlmProvider = {
 
 function Provider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(!supabase);
+  const [auth, setAuth] = useState<'loading' | 'ready' | 'unreachable'>(supabase ? 'loading' : 'ready');
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [prefsError, setPrefsError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -100,21 +103,41 @@ function Provider({ children }: { children: ReactNode }) {
     }, 40);
   }, []);
 
+  // O Supabase entrega um objeto de sessão novo a cada renovação e a cada volta ao app: o que identifica a conta é o id.
+  const userId = session?.user.id ?? null;
+
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthReady(true);
+    let alive = true;
+    // Sem internet a renovação demora ou falha: isso não é “sair da conta”, então não cai na tela de login.
+    const slow = window.setTimeout(() => setAuth((a) => (a === 'loading' ? 'unreachable' : a)), 8000);
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!alive) return;
+        if (error && isAuthRetryableFetchError(error)) return setAuth('unreachable');
+        setSession(data.session);
+        setAuth('ready');
+      })
+      .catch(() => alive && setAuth('unreachable'))
+      .finally(() => window.clearTimeout(slow));
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (!s && event !== 'SIGNED_OUT') return; // falta de rede na abertura também chega sem sessão
+      setSession(s);
+      setAuth('ready');
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => sub.subscription.unsubscribe();
-  }, []);
+    return () => {
+      alive = false;
+      window.clearTimeout(slow);
+      sub.subscription.unsubscribe();
+    };
+  }, [attempt]);
 
   const repo = useMemo<Repo | null>(() => {
     if (!supabase) return observable(new MemoryRepo(LOCAL_USER_ID, localAdapter), onWrite);
-    if (!session) return null;
-    return observable(new SupabaseRepo(supabase, session.user.id), onWrite);
-  }, [session, onWrite]);
+    if (!userId) return null;
+    return observable(new SupabaseRepo(supabase, userId), onWrite);
+  }, [userId, onWrite]);
 
   // Carrega (ou cria) as preferências do usuário.
   useEffect(() => {
@@ -137,27 +160,49 @@ function Provider({ children }: { children: ReactNode }) {
     };
   }, [repo, attempt]);
 
-  // Verifica se o módulo de IA está configurado no servidor.
+  // Verifica se o módulo de IA está configurado no servidor. Uma falha de rede não desliga a IA até o próximo recarregamento.
   useEffect(() => {
-    if (!supabase || !session) return;
-    supabase.functions
-      .invoke('ai-chat', { body: { ping: true } })
-      .then(({ data }) => setAiAvailable(Boolean(data?.configured)))
-      .catch(() => setAiAvailable(false));
-  }, [session]);
+    if (!supabase || !userId) return;
+    let done = false;
+    const ping = async () => {
+      if (done || document.visibilityState !== 'visible') return;
+      const { data, error } = await supabase!.functions.invoke('ai-chat', { body: { ping: true } });
+      if (done || error) return;
+      done = true;
+      setAiAvailable(Boolean(data?.configured));
+    };
+    ping();
+    window.addEventListener('online', ping);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      done = true;
+      window.removeEventListener('online', ping);
+      document.removeEventListener('visibilitychange', ping);
+      setAiAvailable(false);
+    };
+  }, [userId]);
+
+  // Abriu sem internet: assim que ela voltar, tenta de novo sozinho.
+  const failed = auth === 'unreachable' || (Boolean(repo) && prefsError);
+  useEffect(() => {
+    if (!failed) return;
+    const again = () => setAttempt((n) => n + 1);
+    window.addEventListener('online', again);
+    return () => window.removeEventListener('online', again);
+  }, [failed]);
 
   // Sincronização em tempo real entre aparelhos.
   useEffect(() => {
-    if (!supabase || !session) return;
+    if (!supabase || !userId) return;
     const ch = supabase.channel('jarvis-sync');
     for (const table of ['tasks', 'notes', 'calendar_events', 'reminders', 'focus_sessions']) {
-      ch.on('postgres_changes', { event: '*', schema: 'public', table, filter: `user_id=eq.${session.user.id}` }, onWrite);
+      ch.on('postgres_changes', { event: '*', schema: 'public', table, filter: `user_id=eq.${userId}` }, onWrite);
     }
     ch.subscribe();
     return () => {
       supabase!.removeChannel(ch);
     };
-  }, [session, onWrite]);
+  }, [userId, onWrite]);
 
   const updatePrefs = useCallback(
     async (patch: Partial<UserPreferences>) => {
@@ -169,11 +214,14 @@ function Provider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<AppState | null>(() => {
-    const status: AppState['status'] = !authReady ? 'loading' : supabase && !session ? 'signed_out' : prefsError ? 'error' : prefs && prefs.user_id === repo?.userId ? 'ready' : 'loading';
+    const status: AppState['status'] = auth !== 'ready' ? auth : supabase && !session ? 'signed_out' : prefsError ? 'error' : prefs && prefs.user_id === repo?.userId ? 'ready' : 'loading';
     const p = prefs ?? ({ ...DEFAULT_PREFS, id: '', user_id: '', created_at: '', updated_at: '' } as UserPreferences);
     return {
       status,
-      retryPreferences: () => setAttempt((n) => n + 1),
+      retry: () => {
+        setAuth((a) => (a === 'unreachable' ? 'loading' : a));
+        setAttempt((n) => n + 1);
+      },
       mode: supabase ? 'cloud' : 'local',
       repo: repo ?? observable(new MemoryRepo('none'), () => {}),
       session,
@@ -183,7 +231,11 @@ function Provider({ children }: { children: ReactNode }) {
       llm: aiAvailable ? cloudLlm : null,
       version,
       signOut: async () => {
-        await supabase?.auth.signOut();
+        // Sem isto o aparelho continuaria recebendo os lembretes da conta depois de sair.
+        if (repo) await Promise.race([disablePush(repo).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+        const left = await supabase?.auth.signOut();
+        if (left?.error) await supabase!.auth.signOut({ scope: 'local' }); // sem rede: sai ao menos deste aparelho
+        clearAllDrafts();
         queryClient.clear();
       },
       toolCtx: (source: Source = 'manual') => ({
@@ -202,7 +254,7 @@ function Provider({ children }: { children: ReactNode }) {
         },
       }),
     };
-  }, [authReady, session, prefs, prefsError, repo, updatePrefs, aiAvailable, version]);
+  }, [auth, session, prefs, prefsError, repo, updatePrefs, aiAvailable, version]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

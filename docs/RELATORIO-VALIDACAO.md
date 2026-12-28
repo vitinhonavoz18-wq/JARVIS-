@@ -1,5 +1,23 @@
 # Relatório de validação
 
+## Confiabilidade e celular (28/12/2026)
+
+| Verificação | Resultado |
+|---|---|
+| Testes unitários/integrados (`npm test`) | ✅ 134/134 |
+| Edge Functions no Deno (`deno check` das 8 + testes) | ✅ 60/60 |
+| Banco (`npm run test:db`): segurança, Muse, operação, lembretes recorrentes, reversão | ✅ |
+| Navegador, computador (`scripts/e2e.mjs`) | ✅ 36/36 |
+| Navegador, celular emulado (`scripts/e2e-mobile.mjs`): voz simulada, sem internet, falha de tela, toque | ✅ 25/25 |
+| Nuvem simulada (`scripts/e2e-nuvem.mjs`): sessão vencida sem rede, histórico de 1.300 mensagens, sair sem servidor | ✅ 6/6 |
+| Aparência em 6 tamanhos de tela × 14 telas (`scripts/visual-qa.mjs`) | ✅ 449/449 |
+
+Os cenários da nuvem também foram executados contra a versão anterior do código, que falhou em quatro deles:
+histórico longo, recarga da conversa a cada volta ao app, sessão vencida sem rede e saída sem servidor.
+
+**Não verificado:** iPhone e Android físicos (microfone, áudio, instalação e push com o app fechado) e a
+migration `20261228000008_lembretes_recorrentes.sql` em produção (testada em Postgres local).
+
 ## JARVIS 2.0 (20/11/2026)
 
 | Verificação | Resultado |
